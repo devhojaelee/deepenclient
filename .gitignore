@@ -1,0 +1,99 @@
+# Environment Variables
+.env
+.env.local
+.env.production
+.env.development
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# MacOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# SQLite Database Files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+
+# Next.js (Web App)
+agent-prepper-web/.next/
+agent-prepper-web/out/
+agent-prepper-web/node_modules/
+agent-prepper-web/.env
+agent-prepper-web/.env.local
+agent-prepper-web/.env.production
+agent-prepper-web/.env.development
+
+# Dependencies
+node_modules/
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage directory used by tools like istanbul
+coverage/
+*.lcov
+
+# nyc test coverage
+.nyc_output
+
+# Temporary files
+*.tmp
+*.temp
+
+# LangGraph Studio
+.langgraph_api/
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Claude-specific folders
+.claude/

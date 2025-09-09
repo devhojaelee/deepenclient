@@ -1,0 +1,10 @@
+langchain
+langgraph
+langchain-openai
+langchain-ollama
+tavily-python
+duckduckgo-search
+python-dotenv
+psycopg2-binary
+bcrypt
+urllib3<2.0
