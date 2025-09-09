@@ -44,17 +44,23 @@ def get_llm(model_type="light", temperature=0.1):
             print(f"   🔑 API Key: {'***' + api_key[-8:] if api_key else 'None'}")
             _config_displayed = True
         
-        # API 키가 있는 경우 헤더에 추가
+        # deepseek-r1:8b JSON 출력 최적화 설정
         ollama_kwargs = {
             "model": model_name,
             "base_url": base_url,
-            "temperature": temperature
+            "temperature": temperature,
+            "timeout": 180,
+            "num_predict": 4096,  # 더 긴 응답 허용
+            "top_p": 0.8,
+            "repeat_penalty": 1.0,  # 반복 페널티 제거
+            # stop 토큰 제거 - JSON 완성도 향상
         }
         
         if api_key:
             # ChatOllama의 client_kwargs를 통한 인증 설정
             ollama_kwargs["client_kwargs"] = {
-                "headers": {"Authorization": f"Bearer {api_key}"}
+                "headers": {"Authorization": f"Bearer {api_key}"},
+                "timeout": 180
             }
         
         return ChatOllama(**ollama_kwargs)
@@ -127,61 +133,92 @@ class AgentState(TypedDict):
 # --- 새로운 LLM 기반 헬퍼 함수들 ---
 
 def extract_json_from_text(text: str) -> dict:
-    """텍스트에서 JSON을 추출하는 함수 (Ollama의 실제 출력 패턴 대응)"""
+    """텍스트에서 JSON을 추출하는 함수 (deepseek-r1:8b 최적화)"""
     import re
+    
+    original_text = text
+    text = text.strip()
+    
+    # 1. deepseek-r1의 reasoning 태그 제거 (더 엄격하게)
+    reasoning_patterns = [
+        r'<think>.*?</think>',
+        r'<reason>.*?</reason>',
+        r'<thinking>.*?</thinking>',
+        r'<analysis>.*?</analysis>'
+    ]
+    
+    for pattern in reasoning_patterns:
+        text = re.sub(pattern, '', text, flags=re.DOTALL)
     
     text = text.strip()
     
-    # 1. Ollama의 <think> 태그 제거
-    if '<think>' in text:
-        # <think>...</think> 부분 제거
-        text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
-        text = text.strip()
+    # 2. JSON 코드블록 추출 (순서 중요)
+    code_patterns = [
+        r'```json\s*(.*?)\s*```',
+        r'```JSON\s*(.*?)\s*```', 
+        r'```\s*(\{.*?\})\s*```',
+        r'`(\{.*?\})`'  # 인라인 코드
+    ]
     
-    # 2. ```json 코드 블록에서 JSON 추출 (Ollama의 주요 패턴)
-    json_match = re.search(r'```json\s*(.*?)\s*```', text, re.DOTALL)
-    if json_match:
-        json_text = json_match.group(1).strip()
-        try:
-            return json.loads(json_text)
-        except json.JSONDecodeError:
-            pass
+    for pattern in code_patterns:
+        matches = re.findall(pattern, text, re.DOTALL)
+        for match in matches:
+            json_text = match.strip()
+            if json_text.startswith('{') and json_text.endswith('}'):
+                try:
+                    return json.loads(json_text)
+                except json.JSONDecodeError:
+                    continue
     
-    # 3. 일반 코드 블록에서 JSON 추출
-    code_match = re.search(r'```\s*(.*?)\s*```', text, re.DOTALL)
-    if code_match:
-        json_text = code_match.group(1).strip()
-        try:
-            return json.loads(json_text)
-        except json.JSONDecodeError:
-            pass
-    
-    # 4. 순수 JSON 시도 (OpenAI의 주요 패턴)
+    # 3. 순수 JSON 검색 (전체 텍스트가 JSON인 경우)
     if text.startswith('{') and text.endswith('}'):
         try:
             return json.loads(text)
         except json.JSONDecodeError:
             pass
     
-    # 5. 중괄호로 둘러싸인 첫 번째 JSON 찾기
-    start_idx = text.find('{')
-    if start_idx != -1:
-        # 균형잡힌 중괄호를 찾기 위한 간단한 파서
-        count = 0
-        for i, char in enumerate(text[start_idx:], start_idx):
-            if char == '{':
-                count += 1
-            elif char == '}':
-                count -= 1
-                if count == 0:
-                    json_text = text[start_idx:i+1]
+    # 4. JSON 블록 라인별 찾기
+    lines = text.split('\n')
+    potential_json = []
+    
+    for line in lines:
+        line = line.strip()
+        if line.startswith('{'):
+            # JSON 시작 검색
+            json_block = [line]
+            brace_count = line.count('{') - line.count('}')
+            
+            # 나머지 라인들에서 닫히는 중괄호 찾기
+            for next_line in lines[lines.index(line)+1:]:
+                next_line = next_line.strip()
+                json_block.append(next_line)
+                brace_count += next_line.count('{') - next_line.count('}')
+                
+                if brace_count == 0:
+                    json_text = '\n'.join(json_block)
                     try:
                         return json.loads(json_text)
                     except json.JSONDecodeError:
                         break
+                    break
     
-    # 6. 실패시 예외 발생
-    raise json.JSONDecodeError(f"No valid JSON found in text: {text[:200]}...", "", 0)
+    # 5. 마지막 수단: 범용 JSON 패턴 검색
+    json_pattern = r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}'
+    matches = re.findall(json_pattern, text, re.DOTALL)
+    
+    for match in matches:
+        try:
+            return json.loads(match.strip())
+        except json.JSONDecodeError:
+            continue
+    
+    # 6. 최종 실패 - 디버깅 정보 제공
+    print(f"   🔍 JSON 파싱 실패 디버깅:")
+    print(f"   원본 텍스트 길이: {len(original_text)}")
+    print(f"   정리된 텍스트: {text[:200]}...")
+    print(f"   <think> 태그 여부: {'<think>' in original_text}")
+    
+    raise json.JSONDecodeError(f"No valid JSON found in text", "", 0)
 
 def get_official_company_name(company_name: str, search_data: str) -> dict:
     """검색 데이터를 분석하여 정확한 영문 회사명을 찾는 함수"""
@@ -621,27 +658,24 @@ def industry_analyst_node(state: AgentState) -> dict:
         print("   - 기존 산업 보고서를 기반으로 분석을 업데이트합니다.")
 
     llm = get_llm("heavy", temperature=0.2)
-    prompt = f"""You are a senior business intelligence analyst. Your task is to analyze the provided search results about {company_name} and create or update a business intelligence report.
-Your response must be a single, valid JSON object.
+    prompt = f"""Company: {company_name}
+Data: {search_content[:1000]}...
+Previous: {previous_report_json}
 
-**Previous Report (Update this if not null):**
-{previous_report_json}
-
-**Search Results (Use this to create or update the report):**
-{search_content}
-
-Based on all available information, provide a concise analysis in the following JSON format. If updating, focus on filling in missing or incomplete fields. All text must be in Korean.
+Example response:
 {{
-    "industry_classification": "회사가 속한 구체적인 산업 분야 (예: 클라우드 기반 B2B SaaS, AI 반도체)",
-    "core_products_services": ["회사의 핵심 제품 또는 서비스 목록"],
-    "business_model": "회사의 주요 수익 모델. 어떻게 돈을 버는지 명확히 설명. (예: SaaS 구독료(월/년), 솔루션 구축 프로젝트 비용, 사용량 기반 과금, 광고 수익 등)",
-    "key_terminology": [
-        {{"term": "이 비즈니스를 이해하는데 필요한 첫 번째 핵심 용어", "definition": "해당 용어에 대한 초심자도 이해할 수 있는 쉬운 설명"}},
-        {{"term": "두 번째 핵심 용어", "definition": "해당 용어에 대한 설명. (예: MRR - 월간 반복 매출로, SaaS 비즈니스의 안정성을 보여주는 핵심 지표)"}}
-    ],
-    "competitive_landscape": "주요 경쟁사와 비교했을 때 {company_name}의 시장 내 위치 및 차별점",
-    "recent_strategic_moves": "금년도에 있었던 주요 파트너십, 신제품 출시, M&A 등 전략적 움직임 요약",
-    "summary": "위 정보들을 종합하여 현재 비즈니스 상황에 대한 1-2 문장 요약"
+    "industry_classification": "IT서비스",
+    "core_products_services": ["메신저"],
+    "business_model": "플랫폼",
+    "key_terminology": [{{"term": "API", "definition": "설명"}}],
+    "competitive_landscape": "경쟁분석",
+    "recent_strategic_moves": "최근동향",
+    "summary": "요약"
+}}
+
+Your JSON:
+
+    "summary": "비즈니스 요약"
 }}"""
     try:
         # OpenAI의 경우만 response_format 사용
@@ -651,30 +685,8 @@ Based on all available information, provide a concise analysis in the following 
             llm_with_json_mode = llm
         response = llm_with_json_mode.invoke(prompt)
         
-        # JSON 추출 시도 (더 강화된 처리)
-        response_text = response.content.strip()
-        
-        # JSON이 markdown 코드블록으로 감싸져 있는 경우 처리
-        if response_text.startswith('```json'):
-            response_text = response_text.split('```json')[1].split('```')[0].strip()
-        elif response_text.startswith('```'):
-            response_text = response_text.split('```')[1].split('```')[0].strip()
-        
-        # 중괄호로 둘러싸인 JSON 부분만 추출
-        start_idx = response_text.find('{')
-        end_idx = response_text.rfind('}') + 1
-        if start_idx != -1 and end_idx != 0:
-            json_text = response_text[start_idx:end_idx]
-        else:
-            json_text = response_text
-            
-        # JSON 유효성 검사 및 파싱
-        try:
-            report = json.loads(json_text)
-        except json.JSONDecodeError as json_err:
-            print(f"   ⚠️ 산업 분석 JSON 파싱 실패: {json_err}")
-            print(f"   📝 파싱 시도한 텍스트: {json_text[:100]}...")
-            raise json_err
+        # 새로운 강화된 JSON 추출 함수 사용
+        report = extract_json_from_text(response.content)
             
         judgment = f"[산업 분석가 판단 #{iteration}]: '{report.get('industry_classification', 'N/A')}' 분야의 비즈니스 모델 분석 완료."
         return {"industry_report": report, "intermediate_steps": [judgment]}
@@ -704,22 +716,18 @@ def financial_analyst_node(state: AgentState) -> dict:
         print("   - 기존 재무 보고서를 기반으로 분석을 업데이트합니다.")
 
     llm = get_llm("light", temperature=0.3)
-    prompt = f"""You are a financial analyst focused on corporate health. From the search results for {state.get('company_name')}, extract or update critical financial signals.
-Your response must be a single, valid JSON object.
+    prompt = f"""Financial: {state.get('company_name')}
+Data: {search_content[:800]}...
 
-**Previous Report (Update this if not null):**
-{previous_report_json}
-
-**Search Results (Use this to create or update the report):**
-{search_content}
-
-Respond in the following JSON format. All text should be in Korean. If updating, focus on filling '정보 없음' or empty fields.
+Example:
 {{
-    "financial_health_summary": "최근 재무 상태에 대한 정성적 평가 (예: '안정적 성장세', '신규 투자 유치를 통한 확장 국면', '수익성 개선에 집중')",
-    "revenue_signal": "매출 관련 최신 동향이나 발표 내용. 구체적 수치가 없으면 관련 동향을 서술.",
-    "investment_signal": "최근 투자 유치, M&A, 또는 주요 투자 활동. 없다면 '정보 없음'으로 표기.",
-    "major_investors": ["언급된 주요 투자사나 주주 목록. 없다면 빈 배열([])로 표기."]
-}}"""
+    "financial_health_summary": "안정적 성장",
+    "revenue_signal": "매출 증가 트렌드",
+    "investment_signal": "신규 투자 유치",
+    "major_investors": ["투자사명"]
+}}
+
+Your JSON:"""
     try:
         # OpenAI의 경우만 response_format 사용
         if os.getenv('LLM_PROVIDER', 'openai').lower() == 'openai':
@@ -728,30 +736,8 @@ Respond in the following JSON format. All text should be in Korean. If updating,
             llm_with_json_mode = llm
         response = llm_with_json_mode.invoke(prompt)
         
-        # JSON 추출 시도 (더 강화된 처리)
-        response_text = response.content.strip()
-        
-        # JSON이 markdown 코드블록으로 감싸져 있는 경우 처리
-        if response_text.startswith('```json'):
-            response_text = response_text.split('```json')[1].split('```')[0].strip()
-        elif response_text.startswith('```'):
-            response_text = response_text.split('```')[1].split('```')[0].strip()
-        
-        # 중괄호로 둘러싸인 JSON 부분만 추출
-        start_idx = response_text.find('{')
-        end_idx = response_text.rfind('}') + 1
-        if start_idx != -1 and end_idx != 0:
-            json_text = response_text[start_idx:end_idx]
-        else:
-            json_text = response_text
-            
-        # JSON 유효성 검사 및 파싱
-        try:
-            report = json.loads(json_text)
-        except json.JSONDecodeError as json_err:
-            print(f"   ⚠️ 재무 분석 JSON 파싱 실패: {json_err}")
-            print(f"   📝 파싱 시도한 텍스트: {json_text[:100]}...")
-            raise json_err
+        # 강화된 JSON 추출 함수 사용
+        report = extract_json_from_text(response.content)
             
         judgment = f"[재무 분석가 판단 #{iteration}]: 재무 건전성 요약 - '{report.get('financial_health_summary', '분석 완료')}'"
         return {"financial_report": report, "intermediate_steps": [judgment]}
@@ -781,23 +767,19 @@ def hr_analyst_node(state: AgentState) -> dict:
         print("   - 기존 HR 보고서를 기반으로 분석을 업데이트합니다.")
 
     llm = get_llm("light", temperature=0.3)
-    prompt = f"""You are an HR and organizational strategy analyst. Your goal is to understand {state.get('company_name')}'s business expansion and strategic direction by analyzing hiring patterns.
-Your response must be a single, valid JSON object.
+    prompt = f"""HR: {state.get('company_name')}
+Data: {search_content[:800]}...
 
-**Previous Report (Update this if not null):**
-{previous_report_json}
-
-**Search Results (from job portals, news, etc.):**
-{search_content}
-
-Analyze all information to extract or update insights in the JSON format below. All text must be in Korean.
+Example:
 {{
-    "organization_size": "직원 수 또는 회사 규모에 대한 정보 (예: '500명 이상', '전년 대비 20% 증가'). 없다면 '정보 없음'",
-    "key_hiring_areas": ["최근 집중적으로 채용하는 분야나 직무 (예: 'AI/ML 엔지니어', 'B2B 세일즈 전문가')."],
-    "leadership_focus": "CEO나 주요 경영진이 최근 강조하는 비즈니스 전략이나 성장 방향 관련 메시지.",
-    "organizational_change_signal": "최근 조직 개편, 주요 임원 영입, 사업부 신설 등 비즈니스 확장을 나타내는 변화의 신호.",
-    "recruitment_trends": "최근 채용 규모 변화, 신규 사업 관련 채용 증가 등 비즈니스 성장을 나타내는 채용 트렌드 요약."
-}}"""
+    "organization_size": "500명 이상",
+    "key_hiring_areas": ["개발자", "마케팅"],
+    "leadership_focus": "AI 기술 혁신",
+    "organizational_change_signal": "새로운 사업부 설립",
+    "recruitment_trends": "적극적 채용 확대"
+}}
+
+Your JSON:"""
     try:
         # OpenAI의 경우만 response_format 사용
         if os.getenv('LLM_PROVIDER', 'openai').lower() == 'openai':
@@ -806,30 +788,8 @@ Analyze all information to extract or update insights in the JSON format below. 
             llm_with_json_mode = llm
         response = llm_with_json_mode.invoke(prompt)
         
-        # JSON 추출 시도 (더 강화된 처리)
-        response_text = response.content.strip()
-        
-        # JSON이 markdown 코드블록으로 감싸져 있는 경우 처리
-        if response_text.startswith('```json'):
-            response_text = response_text.split('```json')[1].split('```')[0].strip()
-        elif response_text.startswith('```'):
-            response_text = response_text.split('```')[1].split('```')[0].strip()
-        
-        # 중괄호로 둘러싸인 JSON 부분만 추출
-        start_idx = response_text.find('{')
-        end_idx = response_text.rfind('}') + 1
-        if start_idx != -1 and end_idx != 0:
-            json_text = response_text[start_idx:end_idx]
-        else:
-            json_text = response_text
-            
-        # JSON 유효성 검사 및 파싱
-        try:
-            report = json.loads(json_text)
-        except json.JSONDecodeError as json_err:
-            print(f"   ⚠️ HR 분석 JSON 파싱 실패: {json_err}")
-            print(f"   📝 파싱 시도한 텍스트: {json_text[:100]}...")
-            raise json_err
+        # 강화된 JSON 추출 함수 사용
+        report = extract_json_from_text(response.content)
             
         judgment = f"[HR 분석가 판단 #{iteration}]: 비즈니스 성장 중심 조직 분석 완료. 핵심 채용 분야: '{', '.join(report.get('key_hiring_areas', ['N/A']))}'"
         return {"hr_report": report, "intermediate_steps": [judgment]}
