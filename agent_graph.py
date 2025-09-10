@@ -104,7 +104,17 @@ class DataSource(TypedDict):
     collection_time: str
     reliability: str
     query_breakdown: Dict[str, int] ## 개선점: collector_node의 출력 형식과 일치시키기 위해 추가
+    url_dates: Dict[str, str]  # URL별 게시일자 정보 매핑
 
+
+class Phase1Report(TypedDict):
+    """Phase 1 전용 출력 형식: 미팅 전 고객 회사 분석"""
+    industry_keywords: List[Dict[str, str]]  # 키워드와 설명
+    industry_overview: str  # 고객이 속한 산업 설명
+    business_keywords: List[Dict[str, str]]  # 비즈니스 관련 키워드
+    business_model: str  # 고객의 비즈니스 모델
+    revenue_structure: str  # 수익 구조 설명
+    competitors: List[Dict[str, str]]  # 경쟁사 정보 (이름, 설명)
 
 class AgentState(TypedDict):
     company_name: str
@@ -113,6 +123,7 @@ class AgentState(TypedDict):
     industry_report: IndustryReport
     financial_report: FinancialReport
     hr_report: HrReport
+    phase1_report: Phase1Report  # Phase 1 전용 보고서
     final_insight: str
     intermediate_steps: Annotated[List[str], add]
     data_sources: Annotated[List[DataSource], add]
@@ -369,6 +380,336 @@ JSON 응답:
             f'"{company_name}" 채용 OR careers'
         ]
 
+def verify_search_result_relevance(result: dict, company_name: str, company_profile: dict) -> dict:
+    """검색 결과가 타겟 회사와 실제로 관련있는지 검증하고 관련성 점수 반환"""
+    llm = get_llm("light", temperature=0.1)
+    
+    title = result.get('title', '')
+    content = result.get('content', '')[:2000]  # 처음 2000자만 사용
+    url = result.get('url', '')
+    publication_date = result.get('publication_date', 'unknown')
+    
+    prompt = f"""
+다음 검색 결과가 '{company_name}' 회사와 실제로 관련된 내용인지 검증하세요.
+
+=== 타겟 회사 정보 ===
+회사명: {company_name}
+회사 유형: {company_profile.get('company_type', 'Unknown')}
+업종: {company_profile.get('industry', 'Unknown')}
+사업모델: {company_profile.get('business_model', 'Unknown')}
+
+=== 검증할 검색 결과 ===
+제목: {title}
+URL: {url}
+게시일: {publication_date}
+내용: {content}
+
+검증 기준:
+1. 회사명 일치 (동명의 다른 회사가 아닌가?)
+2. 업종 일치 (타겟 회사의 사업분야와 관련있는가?)
+3. 지역/국가 일치 (같은 지역의 회사인가?)
+4. 내용 관련성 (타겟 회사의 실제 사업/활동과 관련있는가?)
+
+JSON 응답:
+{{
+    "relevance_score": 0.85,  // 관련성 점수 0.0-1.0
+    "is_relevant": true,      // 관련 있음 여부
+    "confidence": 0.9,        // 판단 신뢰도
+    "reasons": ["일치하는 요소들"],
+    "concerns": ["의심스러운 요소들"],
+    "recency_bonus": 0.1      // 최신성 보너스 0.0-0.2
+}}
+"""
+    
+    try:
+        # OpenAI의 경우만 response_format 사용
+        if os.getenv('LLM_PROVIDER', 'openai').lower() == 'openai':
+            llm_with_json = llm.bind(response_format={"type": "json_object"})
+        else:
+            llm_with_json = llm
+        response = llm_with_json.invoke(prompt)
+        
+        verification = extract_json_from_text(response.content)
+        
+        # 최신성 보너스 계산 (게시일자 기반)
+        recency_bonus = calculate_recency_bonus(publication_date)
+        verification['recency_bonus'] = recency_bonus
+        
+        # 최종 점수에 최신성 보너스 적용
+        base_score = verification.get('relevance_score', 0.5)
+        verification['final_score'] = min(1.0, base_score + recency_bonus)
+        
+        return verification
+    except Exception as e:
+        print(f"   ⚠️ 관련성 검증 실패: {e}")
+        return {
+            "relevance_score": 0.5,
+            "is_relevant": True,  # 기본값으로 관련있음으로 처리
+            "confidence": 0.3,
+            "reasons": [],
+            "concerns": ["검증 실패"],
+            "recency_bonus": 0.0,
+            "final_score": 0.5
+        }
+
+def calculate_recency_bonus(publication_date: str) -> float:
+    """게시일자 기반 최신성 보너스 계산"""
+    if not publication_date or publication_date == 'unknown':
+        return 0.0
+    
+    try:
+        # 다양한 날짜 형식 처리
+        date_formats = [
+            "%Y-%m-%d",
+            "%Y.%m.%d", 
+            "%Y/%m/%d",
+            "%m/%d/%Y",
+            "%d.%m.%Y"
+        ]
+        
+        pub_date = None
+        for fmt in date_formats:
+            try:
+                pub_date = datetime.datetime.strptime(publication_date, fmt)
+                break
+            except ValueError:
+                continue
+        
+        if not pub_date:
+            return 0.0
+        
+        # 현재 시간과의 차이 계산
+        now = datetime.datetime.now()
+        days_diff = (now - pub_date).days
+        
+        # 최신성 보너스 계산
+        if days_diff <= 30:  # 1개월 이내
+            return 0.2
+        elif days_diff <= 90:  # 3개월 이내
+            return 0.15
+        elif days_diff <= 180:  # 6개월 이내
+            return 0.1
+        elif days_diff <= 365:  # 1년 이내
+            return 0.05
+        else:
+            return 0.0
+            
+    except Exception as e:
+        print(f"   ⚠️ 날짜 파싱 오류: {e}")
+        return 0.0
+
+def extract_keywords_from_search_results(results: List[dict], company_name: str) -> dict:
+    """검색 결과에서 핵심 키워드를 추출하여 정교화된 검색을 위한 정보 생성"""
+    llm = get_llm("light", temperature=0.1)
+    
+    # 검색 결과에서 제목과 내용 추출 (처음 5개만 사용)
+    result_summaries = []
+    for i, result in enumerate(results[:5]):
+        title = result.get('title', '')
+        content = result.get('content', '')[:500]  # 처음 500자만
+        result_summaries.append(f"결과 {i+1}: {title}\n내용: {content}\n")
+    
+    combined_results = "\n".join(result_summaries)
+    
+    prompt = f"""
+'{company_name}'에 대한 검색 결과에서 핵심 키워드와 정보를 추출해주세요.
+
+=== 검색 결과 ===
+{combined_results}
+
+다음을 추출하세요:
+1. 핵심 키워드: 회사와 관련된 중요한 키워드들
+2. 제품/서비스명: 실제 제품이나 서비스 이름들
+3. 임원/인물: 언급된 주요 인물들
+4. 파트너사/고객사: 언급된 다른 회사들
+5. 기술스택: IT 관련 기술이나 도구들
+6. 지역정보: 본사, 지사, 서비스 지역 등
+7. 부족한 정보: 더 찾아야 할 정보 영역들
+
+JSON 응답:
+{{
+    "core_keywords": ["핵심키워드1", "핵심키워드2"],
+    "products_services": ["제품명1", "서비스명1"],
+    "key_people": ["CEO이름", "임원이름"],
+    "partner_companies": ["파트너사1", "고객사1"], 
+    "tech_stack": ["기술1", "도구1"],
+    "locations": ["서울", "판교"],
+    "missing_info": ["부족한영역1", "부족한영역2"],
+    "refinement_suggestions": ["정교화검색어1", "정교화검색어2"]
+}}
+"""
+    
+    try:
+        # OpenAI의 경우만 response_format 사용
+        if os.getenv('LLM_PROVIDER', 'openai').lower() == 'openai':
+            llm_with_json = llm.bind(response_format={"type": "json_object"})
+        else:
+            llm_with_json = llm
+        response = llm_with_json.invoke(prompt)
+        
+        keywords_info = extract_json_from_text(response.content)
+        
+        print(f"   🔍 추출된 핵심 키워드: {len(keywords_info.get('core_keywords', []))}개")
+        print(f"   📦 제품/서비스: {len(keywords_info.get('products_services', []))}개")
+        print(f"   👥 주요 인물: {len(keywords_info.get('key_people', []))}개")
+        
+        return keywords_info
+    except Exception as e:
+        print(f"   ⚠️ 키워드 추출 실패: {e}")
+        return {
+            "core_keywords": [],
+            "products_services": [],
+            "key_people": [],
+            "partner_companies": [],
+            "tech_stack": [],
+            "locations": [],
+            "missing_info": ["기본 정보", "최신 동향"],
+            "refinement_suggestions": []
+        }
+
+def generate_refined_queries(company_name: str, keywords_info: dict, company_profile: dict) -> List[str]:
+    """추출된 키워드를 바탕으로 정교화된 검색 쿼리 생성"""
+    refined_queries = []
+    
+    # 제품/서비스 기반 쿼리
+    for product in keywords_info.get('products_services', [])[:3]:
+        refined_queries.append(f'"{company_name}" "{product}" 특징 OR 기능')
+        
+    # 핵심 키워드 기반 쿼리  
+    for keyword in keywords_info.get('core_keywords', [])[:2]:
+        refined_queries.append(f'"{company_name}" "{keyword}" 2024')
+        
+    # 주요 인물 기반 쿼리
+    for person in keywords_info.get('key_people', [])[:2]:
+        refined_queries.append(f'"{company_name}" "{person}" 인터뷰 OR 발언')
+        
+    # 파트너사/경쟁사 기반 쿼리
+    for partner in keywords_info.get('partner_companies', [])[:2]:
+        refined_queries.append(f'"{company_name}" "{partner}" 협력 OR 제휴')
+        
+    # 지역 기반 쿼리
+    for location in keywords_info.get('locations', [])[:1]:
+        refined_queries.append(f'"{company_name}" {location} 사무실 OR 지사')
+        
+    # 부족한 정보 기반 보완 쿼리
+    for missing in keywords_info.get('missing_info', [])[:2]:
+        refined_queries.append(f'"{company_name}" {missing} 최신')
+        
+    # 추천 검색어 직접 추가
+    for suggestion in keywords_info.get('refinement_suggestions', [])[:3]:
+        refined_queries.append(suggestion)
+    
+    # 중복 제거 및 개수 제한
+    unique_queries = list(dict.fromkeys(refined_queries))
+    return unique_queries[:8]  # 최대 8개
+
+def validate_collected_data(search_results: List[dict], company_name: str, company_profile: dict) -> dict:
+    """수집된 데이터의 전체적인 품질과 일관성을 검증"""
+    llm = get_llm("light", temperature=0.1)
+    
+    # 검색 결과 요약 생성
+    result_summaries = []
+    for i, result in enumerate(search_results[:10]):  # 최대 10개만 검토
+        title = result.get('title', '')
+        content = result.get('content', '')[:300]  # 처음 300자만
+        verification_score = result.get('verification', {}).get('final_score', 0.5)
+        result_summaries.append(f"결과 {i+1} (점수: {verification_score:.2f}): {title}\n내용: {content}\n")
+    
+    combined_summaries = "\n".join(result_summaries)
+    
+    prompt = f"""
+'{company_name}'에 대해 수집된 검색 데이터의 전체적인 품질과 일관성을 검증하세요.
+
+=== 타겟 회사 정보 ===
+회사명: {company_name}
+회사 유형: {company_profile.get('company_type', 'Unknown')}
+업종: {company_profile.get('industry', 'Unknown')}
+사업모델: {company_profile.get('business_model', 'Unknown')}
+
+=== 수집된 검색 결과들 ===
+{combined_summaries}
+
+검증 기준:
+1. 일관성: 모든 결과가 같은 회사를 다루고 있는가?
+2. 신뢰성: 정보의 출처가 믿을만한가?
+3. 최신성: 최근 정보가 충분히 포함되어 있는가?
+4. 완전성: B2B 영업에 필요한 정보가 충분한가?
+5. 정확성: 명백히 잘못된 정보는 없는가?
+
+JSON 응답:
+{{
+    "overall_quality": 0.85,          // 전체 품질 점수 0.0-1.0
+    "consistency_score": 0.9,         // 일관성 점수
+    "reliability_score": 0.8,         // 신뢰성 점수
+    "recency_score": 0.7,             // 최신성 점수
+    "completeness_score": 0.8,        // 완전성 점수
+    "accuracy_score": 0.95,           // 정확성 점수
+    "data_issues": ["이슈1", "이슈2"], // 발견된 문제점들
+    "quality_summary": "품질 평가 요약",
+    "recommendations": ["개선사항1", "개선사항2"],
+    "confidence": 0.85                // 검증 결과의 신뢰도
+}}
+"""
+    
+    try:
+        # OpenAI의 경우만 response_format 사용
+        if os.getenv('LLM_PROVIDER', 'openai').lower() == 'openai':
+            llm_with_json = llm.bind(response_format={"type": "json_object"})
+        else:
+            llm_with_json = llm
+        response = llm_with_json.invoke(prompt)
+        
+        validation_result = extract_json_from_text(response.content)
+        
+        overall_quality = validation_result.get('overall_quality', 0.5)
+        print(f"   📊 데이터 품질 검증 완료: {overall_quality:.2f}/1.0")
+        print(f"   📈 세부 점수 - 일관성: {validation_result.get('consistency_score', 0.5):.2f}, "
+              f"신뢰성: {validation_result.get('reliability_score', 0.5):.2f}, "
+              f"최신성: {validation_result.get('recency_score', 0.5):.2f}")
+        
+        if validation_result.get('data_issues'):
+            print(f"   ⚠️ 발견된 이슈: {', '.join(validation_result.get('data_issues', []))}")
+            
+        return validation_result
+    except Exception as e:
+        print(f"   ⚠️ 데이터 검증 실패: {e}")
+        return {
+            "overall_quality": 0.5,
+            "consistency_score": 0.5,
+            "reliability_score": 0.5,
+            "recency_score": 0.5,
+            "completeness_score": 0.5,
+            "accuracy_score": 0.5,
+            "data_issues": ["검증 실패"],
+            "quality_summary": "검증 과정에서 오류 발생",
+            "recommendations": ["다시 검증 필요"],
+            "confidence": 0.3
+        }
+
+def filter_low_quality_data(search_results: List[dict], validation_result: dict, min_quality_threshold: float = 0.3) -> List[dict]:
+    """품질이 낮은 데이터를 필터링"""
+    
+    # 전체 품질이 너무 낮으면 모든 데이터 유지 (데이터가 없는 것보다는 나음)
+    overall_quality = validation_result.get('overall_quality', 0.5)
+    if overall_quality < 0.4:
+        print(f"   ⚠️ 전체 데이터 품질이 낮음 ({overall_quality:.2f}), 모든 데이터 유지")
+        return search_results
+    
+    # 개별 검색 결과 필터링
+    filtered_results = []
+    for result in search_results:
+        verification = result.get('verification', {})
+        final_score = verification.get('final_score', 0.5)
+        
+        # 최소 품질 기준을 통과한 결과만 유지
+        if final_score >= min_quality_threshold:
+            filtered_results.append(result)
+        else:
+            print(f"   🗑️ 낮은 품질로 필터됨: {result.get('title', '')[:40]}... (점수: {final_score:.2f})")
+    
+    print(f"   ✅ 품질 필터링 완료: {len(filtered_results)}/{len(search_results)}개 결과 유지")
+    return filtered_results
+
 def evaluate_data_quality_with_llm(web_data: str, company_name: str) -> dict:
     """LLM이 수집된 데이터의 완성도를 종합 평가"""
     llm = get_llm("light", temperature=0.1)
@@ -493,36 +834,96 @@ JSON 응답:
 
 # --- 헬퍼 함수 및 신규 노드 ---
 
+def extract_publication_date_with_llm(title: str, content: str, url: str) -> str:
+    """LLM을 사용하여 웹 콘텐츠에서 게시일자 추출"""
+    llm = get_llm("light", temperature=0.0)
+    
+    # 텍스트가 너무 길면 앞부분만 사용
+    content_sample = content[:1000] if len(content) > 1000 else content
+    
+    prompt = f"""
+다음 웹 콘텐츠에서 게시일자를 찾아주세요. 가능한 정확한 날짜를 추출하되, 없으면 추정도 가능합니다.
+
+URL: {url}
+제목: {title}
+내용: {content_sample}
+
+다음 우선순위로 날짜를 찾아주세요:
+1. 명시적 게시일자 (Published, 작성일, 등록일 등)
+2. 뉴스 기사의 보도일자
+3. URL에 포함된 날짜 패턴 (/2024/03/ 등)
+4. 내용에서 언급된 최신 날짜
+
+JSON 응답:
+{{
+    "publication_date": "YYYY-MM-DD 형식 또는 YYYY-MM 또는 YYYY",
+    "confidence": "high/medium/low/none",
+    "source": "어디서 찾았는지 (제목/내용/URL/추정)"
+}}
+
+날짜를 전혀 찾을 수 없다면:
+{{
+    "publication_date": "unknown",
+    "confidence": "none", 
+    "source": "not_found"
+}}
+"""
+    
+    try:
+        response = llm.invoke(prompt)
+        date_info = extract_json_from_text(response.content)
+        return date_info.get("publication_date", "unknown")
+    except Exception as e:
+        print(f"   ⚠️ 날짜 추출 오류 ({url[:50]}...): {e}")
+        return "unknown"
+
 def execute_search_duckduckgo(query: str, max_results: int = 3) -> List[dict]:
-    """DuckDuckGo로 검색을 수행하는 fallback 함수"""
+    """DuckDuckGo로 검색을 수행하는 fallback 함수 - 게시일자 정보 포함"""
     try:
         with DDGS() as ddgs:
             results = []
             for result in ddgs.text(query, max_results=max_results):
+                title = result.get('title', '')
+                url = result.get('href', '')
+                content = result.get('body', '')
+                
+                # LLM으로 게시일자 추출
+                publication_date = extract_publication_date_with_llm(title, content, url)
+                
                 results.append({
-                    'title': result.get('title', ''),
-                    'url': result.get('href', ''),
-                    'content': result.get('body', '')
+                    'title': title,
+                    'url': url,
+                    'content': content,
+                    'publication_date': publication_date
                 })
             return results
     except Exception as e:
         print(f"   🔴 DuckDuckGo 검색 오류: {e}")
         return []
 
-def execute_search(company_name: str, queries: List[str]) -> tuple[str, List[dict]]:
-    """주어진 쿼리 목록으로 DuckDuckGo 검색을 수행"""
+def execute_multi_query_search(company_name: str, queries: List[str]) -> tuple[str, List[dict], Dict[str, str]]:
+    """주어진 쿼리 목록으로 DuckDuckGo 검색을 수행 - 게시일자 정보 포함"""
     print(f"\n>> 🔍 총 {len(queries)}개의 검색 쿼리를 실행합니다...")
     all_results = []
+    url_dates = {}  # URL별 게시일자 매핑
+    
     # ## 개선점: 쿼리에서 회사 이름이 중복되지 않도록 처리
     unique_queries = list(dict.fromkeys(queries))
     
     for query in unique_queries:
         print(f"   - 검색 중: {query}")
         try:
-            ddg_results = execute_search_duckduckgo(query, max_results=3)
-            if ddg_results:
-                all_results.extend(ddg_results)
-                print(f"     ✅ DuckDuckGo에서 {len(ddg_results)}개 결과 수집")
+            duckduckgo_results = execute_search_duckduckgo(query, max_results=3)
+            if duckduckgo_results:
+                all_results.extend(duckduckgo_results)
+                # URL별 게시일자 정보 수집
+                for result in duckduckgo_results:
+                    url = result.get('url', '')
+                    publication_date = result.get('publication_date', 'unknown')
+                    if url and publication_date != 'unknown':
+                        url_dates[url] = publication_date
+                        print(f"     📅 {url[:50]}... → {publication_date}")
+                print(f"     ✅ DuckDuckGo에서 {len(duckduckgo_results)}개 결과 수집")
             else:
                 print(f"     🔴 검색 결과 없음")
         except Exception as e:
@@ -532,28 +933,29 @@ def execute_search(company_name: str, queries: List[str]) -> tuple[str, List[dic
     unique_results = {res['url']: res for res in all_results}.values()
     
     search_content = "\n\n".join(
-        [f"Title: {res.get('title', '')}\nURL: {res.get('url', '')}\nContent: {res.get('content', '')}" for res in unique_results]
+        [f"Title: {res.get('title', '')}\nURL: {res.get('url', '')}\nPublication Date: {res.get('publication_date', 'unknown')}\nContent: {res.get('content', '')}" 
+         for res in unique_results]
     )
-    return search_content, list(unique_results)
+    return search_content, list(unique_results), url_dates
 
-def collector_node(state: AgentState) -> dict:
+def data_collector_node(state: AgentState) -> dict:
     """LLM 기반 스마트 데이터 수집 노드 - 회사 특성에 맞춤화된 효율적 검색"""
     print("\n>> 🧠 스마트 데이터 수집기: LLM 기반 맞춤형 검색을 시작합니다...")
     company_name = state.get("company_name", "")
     
     # 0단계: 기본 정보로 회사 특성 및 정확한 영문명 파악
     print(f"   📡 0단계: '{company_name}' 기본 특성 및 정확한 영문명 파악 중...")
-    basic_queries = [
+    initial_discovery_queries = [
         f'"{company_name}" 회사 OR company OR 기업',
         f'"{company_name}" 사업분야 OR business OR 서비스',
         f'"{company_name}" 공식 홈페이지 OR website OR 영문명',
         f'"{company_name}" 영문 회사명 OR english name OR official name'
     ]
-    basic_data, basic_results = execute_search(company_name, basic_queries)
+    initial_discovery_data, initial_discovery_results, initial_discovery_url_dates = execute_multi_query_search(company_name, initial_discovery_queries)
     
     # 0.5단계: 정확한 영문명 확인
     print(f"   🔍 0.5단계: 정확한 영문 회사명 확인 중...")
-    official_names = get_official_company_name(company_name, basic_data)
+    official_names = get_official_company_name(company_name, initial_discovery_data)
     
     if official_names.get('official_english_name'):
         print(f"   ✅ 공식 영문명 확인: {official_names['official_english_name']} (신뢰도: {official_names.get('confidence', 'unknown')})")
@@ -561,40 +963,145 @@ def collector_node(state: AgentState) -> dict:
         print(f"   ⚠️  정확한 영문명을 찾지 못함, 한글명 위주로 검색 진행")
     
     # LLM이 회사 특성 분석
-    company_profile = analyze_company_with_llm(basic_data, company_name)
+    company_profile = analyze_company_with_llm(initial_discovery_data, company_name)
     
     # 1단계: 회사 특성에 맞춤화된 스마트 쿼리 생성 (정확한 영문명 활용)
     print(f"   🎯 1단계: 정확한 영문명을 활용한 맞춤형 검색 쿼리 생성 중...")
-    smart_queries = generate_smart_queries_with_llm(company_name, company_profile, official_names)
+    targeted_analysis_queries = generate_smart_queries_with_llm(company_name, company_profile, official_names)
     
     # 실제 검색 실행
-    main_data, main_results = execute_search(company_name, smart_queries)
+    detailed_research_data, detailed_research_results, detailed_research_url_dates = execute_multi_query_search(company_name, targeted_analysis_queries)
     
-    # 전체 데이터 통합
-    search_content = basic_data + "\n\n=== 상세 정보 ===\n" + main_data
-    search_results = basic_results + main_results
+    # 1.5단계: 검색 결과 관련성 검증 및 필터링
+    print(f"   🔍 1.5단계: 검색 결과 관련성 검증 및 최신성 평가 중...")
+    verified_results = []
+    verification_scores = []
+    
+    for result in detailed_research_results:
+        verification = verify_search_result_relevance(result, company_name, company_profile)
+        if verification.get('is_relevant', True) and verification.get('final_score', 0.5) >= 0.3:
+            result['verification'] = verification
+            verified_results.append(result)
+            verification_scores.append(verification.get('final_score', 0.5))
+            print(f"     ✅ {result.get('title', '')[:50]}... (점수: {verification.get('final_score', 0.5):.2f})")
+        else:
+            print(f"     ❌ 필터됨: {result.get('title', '')[:50]}... (점수: {verification.get('final_score', 0.5):.2f})")
+    
+    print(f"   📊 검증 결과: {len(verified_results)}/{len(detailed_research_results)}개 결과가 관련성 기준 통과")
+    
+    # 2단계: 키워드 추출 및 정교화된 재검색
+    print(f"   🔧 2단계: 키워드 추출 및 정교화된 재검색 시작...")
+    if verified_results:
+        keywords_info = extract_keywords_from_search_results(verified_results, company_name)
+        refined_queries = generate_refined_queries(company_name, keywords_info, company_profile)
+        
+        if refined_queries:
+            print(f"   🎯 정교화된 쿼리 {len(refined_queries)}개로 재검색 실행...")
+            refined_search_data, refined_search_results, refined_url_dates = execute_multi_query_search(company_name, refined_queries)
+            
+            # 재검색 결과도 검증
+            additional_verified_results = []
+            for result in refined_search_results:
+                verification = verify_search_result_relevance(result, company_name, company_profile)
+                if verification.get('is_relevant', True) and verification.get('final_score', 0.5) >= 0.4:
+                    result['verification'] = verification
+                    additional_verified_results.append(result)
+            
+            print(f"   📊 재검색 검증: {len(additional_verified_results)}/{len(refined_search_results)}개 결과 통과")
+            
+            # 모든 검증된 결과 통합
+            all_verified_results = verified_results + additional_verified_results
+            all_refined_url_dates = {**detailed_research_url_dates, **refined_url_dates}
+        else:
+            print(f"   ⚠️ 정교화 쿼리 생성 실패, 기본 결과 사용")
+            all_verified_results = verified_results
+            all_refined_url_dates = detailed_research_url_dates
+            refined_search_data = ""
+    else:
+        print(f"   ⚠️ 검증된 결과 없음, 기본 결과 사용")
+        all_verified_results = detailed_research_results
+        all_refined_url_dates = detailed_research_url_dates
+        refined_search_data = ""
+    
+    # 전체 데이터 통합 (검증된 결과만 사용)
+    verified_search_content = "\n\n".join([
+        f"Title: {res.get('title', '')}\n"
+        f"URL: {res.get('url', '')}\n"
+        f"Publication Date: {res.get('publication_date', 'unknown')}\n"
+        f"Relevance Score: {res.get('verification', {}).get('final_score', 0.5):.2f}\n"
+        f"Content: {res.get('content', '')}"
+        for res in all_verified_results
+    ])
+    
+    combined_search_content = initial_discovery_data + "\n\n=== 검증된 상세 정보 ===\n" + verified_search_content
+    if refined_search_data:
+        combined_search_content += "\n\n=== 정교화 검색 결과 ===\n" + refined_search_data
+        
+    combined_search_results = initial_discovery_results + all_verified_results
+    
+    # 3단계: 최종 데이터 품질 검증 및 필터링
+    print(f"   🔍 3단계: 최종 데이터 품질 검증 및 저품질 데이터 제거...")
+    validation_result = validate_collected_data(all_verified_results, company_name, company_profile)
+    
+    # 품질이 낮은 데이터 필터링
+    final_filtered_results = filter_low_quality_data(all_verified_results, validation_result, min_quality_threshold=0.35)
+    
+    # 최종 검증된 결과로 업데이트
+    if final_filtered_results:
+        combined_search_results = initial_discovery_results + final_filtered_results
+        # 최종 검증된 내용만으로 검색 콘텐츠 재구성
+        final_search_content = "\n\n".join([
+            f"Title: {res.get('title', '')}\n"
+            f"URL: {res.get('url', '')}\n"
+            f"Publication Date: {res.get('publication_date', 'unknown')}\n"
+            f"Relevance Score: {res.get('verification', {}).get('final_score', 0.5):.2f}\n"
+            f"Content: {res.get('content', '')}"
+            for res in final_filtered_results
+        ])
+        combined_search_content = initial_discovery_data + "\n\n=== 최종 검증된 정보 ===\n" + final_search_content
+    else:
+        print(f"   ⚠️ 모든 검증된 결과가 필터링됨, 기본 결과 사용")
+    
+    # URL별 게시일자 정보 통합
+    all_url_dates = {**initial_discovery_url_dates, **all_refined_url_dates}
     
     current_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    source_urls = [res.get('url', '') for res in search_results if res.get('url')]
-    total_queries = len(basic_queries) + len(smart_queries)
+    source_urls = [res.get('url', '') for res in combined_search_results if res.get('url')]
+    total_queries = len(initial_discovery_queries) + len(targeted_analysis_queries)
+    
+    # 게시일자 통계 계산
+    dated_sources = len([url for url in source_urls if url in all_url_dates])
     
     print(f"   ✅ 총 {total_queries}개 쿼리로 {len(source_urls)}개 소스에서 데이터 수집 완료")
+    print(f"   📅 게시일자 확인: {dated_sources}/{len(source_urls)}개 소스")
     
+    # 검증 통계 계산
+    verification_stats = {
+        "total_searched": len(initial_discovery_results) + len(detailed_research_results),
+        "verified_results": len(verified_results) if 'verified_results' in locals() else 0,
+        "refined_results": len(additional_verified_results) if 'additional_verified_results' in locals() else 0,
+        "final_filtered": len(final_filtered_results) if 'final_filtered_results' in locals() else 0
+    }
+
     data_source = { 
-        "source_type": "Smart LLM-based Data Collection (DuckDuckGo)", 
+        "source_type": "Enhanced Smart Data Collection with Verification (DuckDuckGo)", 
         "urls": source_urls, 
         "collection_time": current_time, 
-        "reliability": "High (AI-customized search via DuckDuckGo)",
+        "reliability": "Very High (AI-verified, recency-weighted, quality-filtered)",
         "company_profile": company_profile,
         "query_breakdown": {
-            "basic_discovery": len(basic_queries),
-            "smart_targeted": len(smart_queries),
+            "initial_discovery": len(initial_discovery_queries),
+            "targeted_analysis": len(targeted_analysis_queries),
+            "refined_queries": len(refined_queries) if 'refined_queries' in locals() else 0,
             "total_queries": total_queries
-        }
+        },
+        "verification_stats": verification_stats,
+        "data_quality": validation_result if 'validation_result' in locals() else {},
+        "url_dates": all_url_dates
     }
         
     return {
-        "search_content": search_content, 
+        "search_content": combined_search_content, 
         "data_sources": [data_source], 
         "collection_iteration": 1,
         "official_names": official_names  # 정확한 영문명 정보 저장
@@ -620,7 +1127,7 @@ def industry_analyst_node(state: AgentState) -> dict:
         previous_report_json = json.dumps(state.get("industry_report"), ensure_ascii=False)
         print("   - 기존 산업 보고서를 기반으로 분석을 업데이트합니다.")
 
-    llm = get_llm("heavy", temperature=0.2)
+    llm = get_llm("light", temperature=0.2)
     prompt = f"""You are a senior business intelligence analyst. Your task is to analyze the provided search results about {company_name} and create or update a business intelligence report.
 Your response must be a single, valid JSON object.
 
@@ -845,15 +1352,15 @@ Analyze all information to extract or update insights in the JSON format below. 
 
 # sales_strategist_node, supervisor_node 등 나머지 코드는 기존 로직이 훌륭하여 그대로 사용합니다.
 # (기존과 동일)
-def sales_strategist_node(state: AgentState) -> dict:
-    print(">> 🎯 영업 전략가: 모든 데이터 종합 및 전략 수립 중...")
+def strategy_analyst_node(state: AgentState) -> dict:
+    print(">> 🎯 전략 분석가: 모든 데이터 종합 및 전략 수립 중...")
     company_name = state.get("company_name", "")
     context = f"""
 [Industry Report]: {json.dumps(state.get('industry_report', {}), ensure_ascii=False)}
 [Financial Report]: {json.dumps(state.get('financial_report', {}), ensure_ascii=False)}
 [HR Report]: {json.dumps(state.get('hr_report', {}), ensure_ascii=False)}
 """
-    llm = get_llm("heavy", temperature=0.7)
+    llm = get_llm("light", temperature=0.7)
     prompt = f"""
 You are an elite B2B sales strategist, like a 'Chief of Staff' for a top sales engineer preparing for a critical meeting with {company_name}.
 Based on the intelligence reports below, generate a highly actionable strategic briefing in Korean. Your goal is to arm the sales engineer with insights that lead to a meaningful conversation.
@@ -893,66 +1400,141 @@ Based on the intelligence reports below, generate a highly actionable strategic 
 """
     try:
         response = llm.invoke(prompt)
-        return {"final_insight": response.content}
+        return {"strategic_business_briefing": response.content}
     except Exception as e:
         print(f"   🔴 최종 보고서 생성 오류: {str(e)}")
-        return {"final_insight": "최종 보고서 생성 중 오류가 발생했습니다."}
+        return {"strategic_business_briefing": "최종 보고서 생성 중 오류가 발생했습니다."}
 
-def supervisor_node(state: AgentState) -> dict:
+def evaluator_node(state: AgentState) -> dict:
     """LLM 기반 스마트 감독관: 데이터 품질 종합 평가 + 지능적 보완 결정"""
-    print(">> 🧠 스마트 감독관: LLM 기반 데이터 품질 평가 중...")
+    print(">> 🧠 품질 평가자: LLM 기반 데이터 품질 평가 중...")
     company_name = state["company_name"]
-    web_data = state.get("search_content", "")
-    current_iteration = state.get("collection_iteration", 0)
-    max_iterations = 2
+    collected_research_data = state.get("search_content", "")
+    collection_iteration_count = state.get("collection_iteration", 0)
+    max_collection_attempts = 2
     
     # LLM이 전체 데이터 품질을 종합 평가
-    quality_analysis = evaluate_data_quality_with_llm(web_data, company_name)
+    quality_analysis = evaluate_data_quality_with_llm(collected_research_data, company_name)
     overall_score = quality_analysis.get("overall_score", 0.5)
-    missing_areas = quality_analysis.get("missing_areas", [])
-    needs_more = quality_analysis.get("needs_more_search", True)
+    missing_data_areas = quality_analysis.get("missing_areas", [])
+    requires_additional_search = quality_analysis.get("needs_more_search", True)
     
     print(f"   📊 전체 데이터 완성도: {overall_score:.2f}/1.0")
     
     # 종료 조건 체크
-    if overall_score >= 0.8 or not needs_more or current_iteration > max_iterations:
-        if current_iteration > max_iterations:
-            reason = f"최대 반복 횟수({max_iterations}) 도달"
+    if overall_score >= 0.8 or not requires_additional_search or collection_iteration_count > max_collection_attempts:
+        if collection_iteration_count > max_collection_attempts:
+            reason = f"최대 반복 횟수({max_collection_attempts}) 도달"
         elif overall_score >= 0.8:
             reason = f"데이터 품질 충분 ({overall_score:.2f})"
         else:
             reason = "LLM 판단: 추가 검색 불필요"
             
         print(f"   ✅ 결정: {reason}. 분석을 종료합니다.")
-        supervisor_message = f"[LLM 감독관]: {reason}으로 분석 완료"
-        return {"decision": "end", "intermediate_steps": [supervisor_message]}
+        evaluator_message = f"[품질 평가자]: {reason}으로 분석 완료"
+        return {"decision": "end", "intermediate_steps": [evaluator_message]}
     
     # 추가 수집 필요한 경우
-    print(f"   🔧 부족한 영역: {', '.join(missing_areas)}")
+    print(f"   🔧 부족한 영역: {', '.join(missing_data_areas)}")
     
     # LLM이 부족한 영역에 특화된 쿼리 생성
-    smart_gap_queries = generate_gap_queries_with_llm(company_name, missing_areas, web_data)
+    gap_filling_queries = generate_gap_queries_with_llm(company_name, missing_data_areas, collected_research_data)
     
-    if not smart_gap_queries:
+    if not gap_filling_queries:
         print("   ⚠️ 보완 쿼리 생성 실패, 분석 종료")
         return {"decision": "end", "intermediate_steps": ["보완 쿼리 생성 실패로 종료"]}
     
-    supervisor_message = f"[LLM 감독관]: 데이터 품질 {overall_score:.2f}, 부족 영역({', '.join(missing_areas)}) 보완 필요"
+    evaluator_message = f"[품질 평가자]: 데이터 품질 {overall_score:.2f}, 부족 영역({', '.join(missing_data_areas)}) 보완 필요"
     
     return {
         "decision": "continue",
-        "data_gaps": missing_areas,
-        "collection_iteration": current_iteration + 1,
-        "targeted_search_queries": smart_gap_queries,
+        "data_gaps": missing_data_areas,
+        "collection_iteration": collection_iteration_count + 1,
+        "targeted_search_queries": gap_filling_queries,
         "quality_analysis": quality_analysis,
-        "intermediate_steps": [supervisor_message]
+        "intermediate_steps": [evaluator_message]
     }
 
-def story_synthesizer_node(state: AgentState) -> dict:
+def phase1_analyst_node(state: AgentState) -> dict:
+    """Phase 1 전용: 미팅 전 고객 회사 분석 보고서 생성"""
+    print(">> 📋 Phase 1 분석가: 미팅 전 고객 분석 보고서 작성 중...")
+    company_name = state.get("company_name", "")
+    industry_report = state.get("industry_report", {})
+    
+    # 기존 분석 데이터 활용
+    full_context = f"""
+**Company Name**: {company_name}
+**Industry Analysis**: {json.dumps(industry_report, ensure_ascii=False, indent=2)}
+"""
+    
+    llm = get_llm("default", temperature=0.3)
+    phase1_prompt = f"""
+당신은 B2B 세일즈 팀을 위한 전문 비즈니스 분석가입니다. 미팅 전 고객 회사에 대한 핵심 정보를 정리해주세요.
+
+{full_context}
+
+**Mission**: {company_name}에 대한 Phase 1 분석 보고서를 JSON 형태로 작성하세요.
+
+다음 형식으로 정확히 출력하세요:
+
+```json
+{{
+    "industry_keywords": [
+        {{"keyword": "키워드명", "explanation": "해당 산업에서 이 키워드가 의미하는 바"}},
+        {{"keyword": "키워드명2", "explanation": "설명2"}}
+    ],
+    "industry_overview": "고객이 속한 산업에 대한 종합적 설명 (시장 규모, 주요 트렌드, 성장성 등)",
+    "business_keywords": [
+        {{"keyword": "비즈니스 키워드", "explanation": "고객의 비즈니스 모델에서 이 키워드의 의미"}},
+        {{"keyword": "키워드2", "explanation": "설명2"}}
+    ],
+    "business_model": "고객의 핵심 비즈니스 모델에 대한 상세 설명",
+    "revenue_structure": "고객이 어떻게 돈을 버는지에 대한 구체적 설명 (수익원, 가격 모델 등)",
+    "competitors": [
+        {{"name": "경쟁사명", "description": "해당 경쟁사의 특징과 차별점"}},
+        {{"name": "경쟁사명2", "description": "설명2"}}
+    ]
+}}
+```
+
+반드시 valid JSON 형태로만 응답하세요.
+"""
+    
+    try:
+        response = llm.invoke(phase1_prompt)
+        phase1_data = extract_json_from_text(response.content)
+        
+        if not phase1_data:
+            # 기본 구조 생성
+            phase1_data = {
+                "industry_keywords": [{"keyword": "분석 중", "explanation": "데이터 처리 중입니다"}],
+                "industry_overview": "산업 분석 데이터를 처리하고 있습니다.",
+                "business_keywords": [{"keyword": "분석 중", "explanation": "비즈니스 모델 분석 중입니다"}],
+                "business_model": "비즈니스 모델 분석 중입니다.",
+                "revenue_structure": "수익 구조 분석 중입니다.",
+                "competitors": [{"name": "분석 중", "description": "경쟁사 분석 중입니다"}]
+            }
+        
+        return {"phase1_report": phase1_data}
+        
+    except Exception as e:
+        print(f"Phase 1 분석 중 오류: {e}")
+        return {
+            "phase1_report": {
+                "industry_keywords": [{"keyword": "오류", "explanation": "분석 중 오류가 발생했습니다"}],
+                "industry_overview": "분석 중 오류가 발생했습니다.",
+                "business_keywords": [{"keyword": "오류", "explanation": "분석 중 오류가 발생했습니다"}],
+                "business_model": "분석 중 오류가 발생했습니다.",
+                "revenue_structure": "분석 중 오류가 발생했습니다.",
+                "competitors": [{"name": "오류", "description": "분석 중 오류가 발생했습니다"}]
+            }
+        }
+
+def storyteller_node(state: AgentState) -> dict:
     print(">> 📜 스토리텔러: 최종 종합 보고서 작성 중...")
     company_name = state.get("company_name", "")
     
-    intermediate_steps = list(dict.fromkeys(state.get('intermediate_steps', [])))
+    analysis_process_log = list(dict.fromkeys(state.get('intermediate_steps', [])))
     
     full_context = f"""
 **Company Name**: {company_name}
@@ -960,11 +1542,11 @@ def story_synthesizer_node(state: AgentState) -> dict:
 [Industry]: {json.dumps(state.get('industry_report', {}), ensure_ascii=False, indent=2)}
 [Finance]: {json.dumps(state.get('financial_report', {}), ensure_ascii=False, indent=2)}
 [HR]: {json.dumps(state.get('hr_report', {}), ensure_ascii=False, indent=2)}
-[Strategic Briefing]: {state.get('final_insight', '')}
+[Strategic Briefing]: {state.get('strategic_business_briefing', '')}
 **Analysis Process**:
-{chr(10).join(intermediate_steps)}
+{chr(10).join(analysis_process_log)}
 """
-    llm = get_llm("heavy", temperature=0.6)
+    llm = get_llm("light", temperature=0.6)
     narrative_prompt = f"""
 You are a world-class business analyst and storyteller. Synthesize all the provided intelligence into a single, coherent narrative report in Korean. Your audience is a sales team that needs to quickly understand the customer's context.
 
@@ -1003,22 +1585,55 @@ You are a world-class business analyst and storyteller. Synthesize all the provi
         response = llm.invoke(narrative_prompt)
         
         data_sources = state.get("data_sources", [])
-        source_verification = "\n\n" + "="*60 + "\n"
-        source_verification += "📋 데이터 출처 및 검증 정보\n"
-        source_verification += "="*60 + "\n"
+        source_attribution_section = "\n\n" + "="*60 + "\n"
+        source_attribution_section += "📋 데이터 출처 및 검증 정보\n"
+        source_attribution_section += "="*60 + "\n"
         if data_sources:
             unique_urls = set()
+            all_url_dates = {}
+            
+            # 모든 데이터 소스에서 URL과 게시일자 정보 수집
             for source in data_sources:
                 for url in source.get('urls', []):
                     if url:
                         unique_urls.add(url)
+                
+                # 게시일자 정보 통합
+                source_url_dates = source.get('url_dates', {})
+                all_url_dates.update(source_url_dates)
             
-            source_verification += f"총 {len(unique_urls)}개의 고유한 정보 출처를 기반으로 작성되었습니다.\n"
-            for i, url in enumerate(list(unique_urls)[:10], 1): # 최대 10개까지 표시
-                source_verification += f"   - {url}\n"
+            # 게시일자별로 정렬
+            dated_urls = []
+            undated_urls = []
+            
+            for url in unique_urls:
+                if url in all_url_dates and all_url_dates[url] != 'unknown':
+                    dated_urls.append((url, all_url_dates[url]))
+                else:
+                    undated_urls.append(url)
+            
+            # 날짜순으로 정렬 (최신순)
+            try:
+                dated_urls.sort(key=lambda x: x[1], reverse=True)
+            except:
+                pass  # 날짜 형식이 일관되지 않을 수 있음
+            
+            source_attribution_section += f"총 {len(unique_urls)}개의 고유한 정보 출처를 기반으로 작성되었습니다.\n"
+            source_attribution_section += f"게시일자 확인된 소스: {len(dated_urls)}개, 미확인: {len(undated_urls)}개\n\n"
+            
+            # 게시일자가 있는 소스 먼저 표시
+            source_attribution_section += "📅 게시일자 확인된 소스:\n"
+            for i, (url, date) in enumerate(dated_urls[:8], 1):  # 최대 8개
+                source_attribution_section += f"   {i}. [{date}] {url}\n"
+            
+            # 게시일자 미확인 소스
+            if undated_urls:
+                source_attribution_section += "\n📄 게시일자 미확인 소스:\n"
+                for i, url in enumerate(undated_urls[:5], 1):  # 최대 5개
+                    source_attribution_section += f"   {i}. {url}\n"
         
-        narrative_report = response.content + source_verification
-        return {"narrative_report": narrative_report}
+        comprehensive_business_report = response.content + source_attribution_section
+        return {"narrative_report": comprehensive_business_report}
     except Exception as e:
         print(f"   🔴 서사 보고서 작성 오류: {str(e)}")
         return {"narrative_report": "종합 보고서 작성 중 오류가 발생했습니다."}
@@ -1115,104 +1730,114 @@ def targeted_data_collector(state: AgentState):
     """LLM 기반 스마트 보완 수집 노드 - 부족한 영역만 정확히 타겟팅 (정확한 영문명 활용)"""
     company_name = state["company_name"]
     official_names = state.get("official_names", {})
-    data_gaps = state.get("data_gaps", [])
-    targeted_queries = state.get("targeted_search_queries", [])
+    missing_data_areas = state.get("data_gaps", [])
+    gap_filling_queries = state.get("targeted_search_queries", [])
     
-    print(f">> 🔧 스마트 보완 수집기: LLM 식별 부족 영역({', '.join(data_gaps)}) 보완 중...")
+    print(f">> 🔧 스마트 보완 수집기: LLM 식별 부족 영역({', '.join(missing_data_areas)}) 보완 중...")
     
-    if not targeted_queries:
+    if not gap_filling_queries:
         print("   ⚠️ LLM 생성 보완 쿼리가 없습니다.")
         return {}
     
     # 영문명이 있다면 검색 쿼리에 추가로 활용
-    enhanced_queries = targeted_queries.copy()
+    official_name_queries = gap_filling_queries.copy()
     if official_names.get('official_english_name') and official_names.get('confidence') in ['high', 'medium']:
         english_name = official_names['official_english_name']
         print(f"   ✅ 공식 영문명 '{english_name}' 활용하여 검색 보완")
         # 영문명을 활용한 추가 쿼리 생성
-        for gap in data_gaps[:3]:  # 상위 3개 데이터 갭만
+        for gap in missing_data_areas[:3]:  # 상위 3개 데이터 갭만
             if gap in ["industry_competitors", "business_model"]:
-                enhanced_queries.append(f'"{english_name}" industry competitors analysis')
-                enhanced_queries.append(f'"{english_name}" business model revenue')
+                official_name_queries.append(f'"{english_name}" industry competitors analysis')
+                official_name_queries.append(f'"{english_name}" business model revenue')
             elif gap in ["revenue_trends", "recent_funding"]:
-                enhanced_queries.append(f'"{english_name}" financial results revenue')
-                enhanced_queries.append(f'"{english_name}" funding investment news')
+                official_name_queries.append(f'"{english_name}" financial results revenue')
+                official_name_queries.append(f'"{english_name}" funding investment news')
     
-    additional_content, search_results = execute_search(company_name, enhanced_queries)
+    additional_content, search_results, gap_url_dates = execute_multi_query_search(company_name, official_name_queries)
     
     source_urls = [res.get('url') for res in search_results if res.get('url')]
+    dated_gap_sources = len([url for url in source_urls if url in gap_url_dates])
+    
+    print(f"   📅 추가 수집 게시일자 확인: {dated_gap_sources}/{len(source_urls)}개 소스")
+    
     new_data_source = {
         "source_type": "Smart LLM Gap Filling (DuckDuckGo)",
         "urls": source_urls,
         "collection_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "reliability": "High (LLM-targeted via DuckDuckGo)",
-        "gap_areas": data_gaps,
-        "query_breakdown": {"llm_gap_queries": len(targeted_queries)}
+        "gap_areas": missing_data_areas,
+        "query_breakdown": {"llm_gap_queries": len(gap_filling_queries)},
+        "url_dates": gap_url_dates
     }
     
-    collector_message = f"[LLM 보완 수집기]: {', '.join(data_gaps)} 영역 {len(targeted_queries)}개 쿼리로 보완 완료"
+    data_collection_summary = f"[LLM 보완 수집기]: {', '.join(missing_data_areas)} 영역 {len(gap_filling_queries)}개 쿼리로 보완 완료"
     
     return {
         "search_content": state.get("search_content", "") + "\n\n--- 추가 수집 정보 ---\n" + additional_content,
         "data_sources": [new_data_source],
-        "intermediate_steps": [collector_message]
+        "intermediate_steps": [data_collection_summary]
     }
 
 
 # --- 그래프 구성 ---
 # (기존과 동일)
-def compile_agent_graph():
+def build_research_workflow():
     workflow = StateGraph(AgentState)
     
-    workflow.add_node("collector", collector_node)
+    workflow.add_node("data_collector", data_collector_node)
     workflow.add_node("industry_analyst", industry_analyst_node)
     workflow.add_node("financial_analyst", financial_analyst_node)
     workflow.add_node("hr_analyst", hr_analyst_node)
-    workflow.add_node("sales_strategist", sales_strategist_node)
-    workflow.add_node("supervisor", supervisor_node)
-    workflow.add_node("story_synthesizer", story_synthesizer_node)
+    workflow.add_node("strategy_analyst", strategy_analyst_node)
+    workflow.add_node("evaluator", evaluator_node)
+    workflow.add_node("storyteller", storyteller_node)
     workflow.add_node("targeted_collector", targeted_data_collector)
 
-    workflow.set_entry_point("collector")
+    workflow.set_entry_point("data_collector")
     
-    workflow.add_edge("collector", "industry_analyst")
+    workflow.add_edge("data_collector", "industry_analyst")
     workflow.add_edge("industry_analyst", "financial_analyst")
     workflow.add_edge("financial_analyst", "hr_analyst")
-    workflow.add_edge("hr_analyst", "sales_strategist")
-    workflow.add_edge("sales_strategist", "supervisor")
+    workflow.add_edge("hr_analyst", "strategy_analyst")
+    workflow.add_edge("strategy_analyst", "evaluator")
 
-    def decide_next_step(state: AgentState) -> str:
+    def should_continue_collection(state: AgentState) -> str:
         return "targeted_collection" if state.get("decision") == "continue" else "end"
 
     workflow.add_conditional_edges(
-        "supervisor",
-        decide_next_step,
-        {"end": "story_synthesizer", "targeted_collection": "targeted_collector"}
+        "evaluator",
+        should_continue_collection,
+        {"end": "storyteller", "targeted_collection": "targeted_collector"}
     )
     
-    def route_after_targeted_collection(state: AgentState) -> str:
+    def select_next_analyst(state: AgentState) -> str:
         """타겟 수집 후 어느 분석가로 보낼지 결정 (우선순위: 산업 > 재무 > HR)"""
         data_gaps = state.get("data_gaps", [])
         if any(g in ["industry_competitors", "business_model"] for g in data_gaps): return "industry_analyst"
         if any(g in ["revenue_trends", "recent_funding", "investor_information"] for g in data_gaps): return "financial_analyst" 
         if any(g in ["company_size", "hiring_trends"] for g in data_gaps): return "hr_analyst"
-        return "sales_strategist"
+        return "strategy_analyst"
     
     workflow.add_conditional_edges(
         "targeted_collector",
-        route_after_targeted_collection, 
+        select_next_analyst, 
         {
             "industry_analyst": "industry_analyst",
             "financial_analyst": "financial_analyst", 
             "hr_analyst": "hr_analyst",
-            "sales_strategist": "sales_strategist"
+            "strategy_analyst": "strategy_analyst"
         }
     )
     
-    workflow.add_edge("story_synthesizer", END)
+    workflow.add_edge("storyteller", END)
     
     print("✅ 개선된 멀티 에이전트 워크플로우 그래프 구성 완료")
     return workflow.compile()
+
+
+def compile_agent_graph():
+    """메인 모듈에서 호출하는 래퍼 함수"""
+    return build_research_workflow()
 
 
 # --- 실행 코드 ---
@@ -1223,7 +1848,7 @@ if __name__ == "__main__":
         company_to_analyze = input("분석할 회사 이름을 입력하세요: ")
         
         if company_to_analyze:
-            app = compile_agent_graph()
+            app = build_research_workflow()
             
             ## 개선점: iteration_count 제거, collection_iteration은 collector_node에서 초기화
             initial_state = {
@@ -1251,17 +1876,17 @@ if __name__ == "__main__":
             print(f"✅ '{company_to_analyze}'에 대한 분석이 완료되었습니다.")
             print("="*80 + "\n")
             
-            # intermediate_steps의 중복을 제거하고 출력
-            final_steps = list(dict.fromkeys(final_state.get("intermediate_steps", [])))
+            # analysis_process_log의 중복을 제거하고 출력
+            analysis_log = list(dict.fromkeys(final_state.get("intermediate_steps", [])))
             
             print("--- 📝 중간 분석 과정 요약 ---")
-            for step in final_steps:
+            for step in analysis_log:
                 print(f"✔️ {step}")
             print("-" * 30)
 
             if final_state.get("narrative_report"):
-                print("\n\n--- 📜 최종 종합 서사 보고서 ---")
+                print("\n\n--- 📜 최종 종합 비즈니스 보고서 ---")
                 print(final_state["narrative_report"])
-            elif final_state.get("final_insight"):
-                print("\n\n--- 🎯 최종 영업 전략 브리핑 (요약) ---")
-                print(final_state["final_insight"])
+            elif final_state.get("strategic_business_briefing"):
+                print("\n\n--- 🎯 전략적 비즈니스 브리핑 (요약) ---")
+                print(final_state["strategic_business_briefing"])
