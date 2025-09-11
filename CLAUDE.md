@@ -4,189 +4,266 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a multi-agent AI system for B2B sales intelligence that researches companies using specialized agents. The system is designed as a comprehensive research platform with both standalone Python research capabilities and a web application interface. It uses DuckDuckGo search instead of Tavily as the primary data source.
+DeepenClient is a real-time AI Pre-Sales Engineering agent that analyzes meeting notes incrementally to generate Technical Qualification Briefings. The system empowers non-expert salespeople by providing continuously updated analysis and strategic questions during B2B sales meetings.
 
 ## Architecture
 
-### Core Multi-Agent Research System
-The system follows an adaptive multi-agent architecture using LangGraph StateGraph with LLM-powered intelligence:
+### Core Agent System
+The DeepenClient Agent implements a 3-step asynchronous workflow using LangGraph StateGraph:
 
-1. **Smart Collector Node** (`agent_graph.py:548-610`): LLM-powered data collection using DuckDuckGo search with company profiling and official English name detection
-2. **Industry Analyst Node** (`agent_graph.py:615-698`): Uses configurable LLM to analyze company industry and business model  
-3. **Financial Analyst Node** (`agent_graph.py:700-775`): Uses LLM to analyze financial news and investment signals
-4. **HR Analyst Node** (`agent_graph.py:777-853`): Uses LLM to research hiring trends and organizational changes
-5. **Sales Strategist Node** (`agent_graph.py:857-908`): Synthesizes all data into actionable B2B sales insights
-6. **Supervisor Node** (`agent_graph.py:910-958`): LLM-based quality evaluation and gap analysis
-7. **Story Synthesizer Node** (`agent_graph.py:960-1033`): Creates comprehensive narrative reports
+1. **Note Accumulation** (`deepenclient_agent.py:268-287`): Real-time reception of meeting logs from sales representatives
+2. **Log Organization** (`deepenclient_agent.py:118-168`): Periodic LLM-powered organization of raw meeting logs every 30 seconds
+3. **Technical Analysis** (`deepenclient_agent.py:171-240`): Generation of technical qualification briefing after organization
 
-The workflow features intelligent data collection with company profiling, automatic English name detection, gap-driven targeted searches, and adaptive quality control with multiple iteration support.
+The system uses a global state management pattern with asynchronous processing cycles.
 
-### Multi-Provider LLM Support
-The system supports both OpenAI and Ollama providers:
-- **OpenAI**: GPT-4-turbo for complex analysis, GPT-4o-mini for lighter tasks
-- **Ollama**: Configurable models with API key support for self-hosted deployments
-- **Provider Selection**: Environment variable controlled (`LLM_PROVIDER=openai|ollama`)
+### LLM Integration
+- **Text LLM**: GPT-5 at temperature=0 for meeting log organization
+- **JSON LLM**: GPT-5 with JSON response format for structured analysis output
+- **Dual Provider Support**: OpenAI integration with environment-based configuration
+- **Robust JSON Parsing**: Multiple fallback strategies for different LLM response formats
 
-### Web Application
-- **Next.js Frontend** (`agent-prepper-web/`): Modern web interface using Next.js 15.5.2
-- **Python API Backend** (`api_main.py`): RESTful integration with the research system
-- **SQLite Database** (`database/models.py`): Lightweight database for research data persistence
+### State Management
+The `GraphState` TypedDict (`deepenclient_agent.py:73-78`) defines the core state structure:
+- `raw_meeting_logs`: List of raw meeting entries from salesperson
+- `organized_notes`: LLM-organized summary of meeting progress
+- `analysis_json`: Structured technical qualification briefing
 
 ## Commands
 
 ### Setup and Dependencies
 ```bash
-# Install Python dependencies
-pip install -r requirements.txt
+# Install core Python dependencies
+pip install langgraph langchain langchain-openai python-dotenv pyboxen
+
+# Install web dependencies (in /web directory)
+cd web
+npm install
 
 # Set up environment variables
-# Create .env file with required API keys (see Environment Variables section)
-
-# For web application, install Node.js dependencies
-cd agent-prepper-web
-npm install --legacy-peer-deps
+# Create .env file with:
+OPENAI_API_KEY=your_openai_api_key_here
 ```
 
 ### Running the Application
 
-#### Standalone Research System
+#### Terminal/CLI Version
 ```bash
-# Run the interactive research application
-python main.py
+# Run the interactive DeepenClient Agent
+python deepenclient_agent.py
 
-# Run with command line argument
-python main.py "Company Name"
-
-# Run via API (for web integration)
-python api_main.py "Company Name" [user_id]
+# The system provides these commands during operation:
+# • Enter meeting logs line by line (real-time processing)
+# • 'process' - trigger immediate analysis
+# • 'status' - view current system state
+# • 'quit' - exit with final processing
 ```
 
-#### Web Application  
+#### Web Version
 ```bash
-# Start the web frontend (in agent-prepper-web directory)
-cd agent-prepper-web
-npm run dev          # Development server on http://localhost:3000
+# Run the web application
+cd web
+npm run dev
 
-# Production build
-npm run build        # Build for production
-npm run start        # Start production server
+# Available commands:
+npm run build     # Build for production
+npm run lint      # Check code quality
+npm run format    # Format code with Prettier
 ```
 
-#### Database Setup
+### Database Operations
 ```bash
-# Initialize SQLite database schema (automatic on first run)
+# Initialize database schema
 python database/models.py
 
 # Test database connection
-python -c "from database.models import DatabaseConnection, init_database; init_database(); print('Database initialized successfully!')"
+python -c "from database.models import init_database; init_database()"
 ```
 
-### Testing and Development
+### Development and Testing
 ```bash
-# Test Ollama connection (if using Ollama provider)
-python test_ollama.py
+# Check environment setup
+python -c "import os; print('✅ OpenAI API Key:', bool(os.getenv('OPENAI_API_KEY')))"
 
-# Web application development commands (in agent-prepper-web/)
-cd agent-prepper-web
-npm run lint         # Run ESLint
+# Check web setup
+cd web && npm run format:check
 ```
 
 ## Key Components
 
-### State Management
-The `AgentState` TypedDict (`agent_graph.py:109-125`) defines shared state with comprehensive fields:
-- Company research data (`industry_report`, `financial_report`, `hr_report`)
-- Official company name tracking (`official_names`)
-- Data gap analysis and targeted search queries
-- Final outputs (`final_insight`, `narrative_report`)
-- Iteration tracking for adaptive feedback loops
+### Asynchronous Workflow Engine
+The system implements a sophisticated 3-step workflow with timing controls:
 
-### LLM Integration and Fallbacks
-- **Configurable LLM Provider** (`agent_graph.py:21-75`): Supports OpenAI and Ollama with environment-based selection
-- **Robust JSON Parsing**: Enhanced JSON extraction with fallback handling for different LLM response formats
-- **DuckDuckGo Search**: Primary data source using `duckduckgo-search` library
-- **Company Name Intelligence**: LLM-powered official English name detection and validation
+**Step 1 - Real-time Log Reception**:
+- Immediate capture of meeting logs via `add_meeting_log()` function
+- Global state updates without processing delays
+- Thread-safe log accumulation
 
-### Adaptive Quality Control System
-The supervisor node (`agent_graph.py:910-958`) implements intelligent analysis:
-- LLM-based data quality evaluation (0.0-1.0 scoring)
-- Automated gap identification and targeted search query generation  
-- Prevents infinite loops with maximum iteration limits (default: 2)
-- Smart query generation for missing data areas
+**Step 2 - Periodic Organization** (Every 30 seconds):
+- LLM-powered log organization using `organize_meeting_logs_node()`
+- Chronological structuring with duplicate removal
+- Coherent summary generation preserving technical details
 
-### Database and Persistence
-- **SQLite Database** (`database/models.py`): Context manager-based connection handling
-- **User-specific Data Isolation**: Company research data separated by user_id
-- **JSON Storage**: Flexible research data storage with structured access methods
+**Step 3 - Technical Analysis** (After organization):
+- Structured JSON output generation via `analysis_node()`
+- Integration of previous analysis for incremental updates
+- Multi-layered qualification questions (Level 1, 2, 3)
 
-## Environment Variables Required
+### LangGraph StateGraph Implementation
+The processing workflow (`deepenclient_agent.py:242-262`) uses LangGraph for:
+- **Sequential Node Execution**: organize → analyze → END
+- **State Persistence**: Maintained across processing cycles
+- **Error Recovery**: Graceful fallback handling
+- **Compiled Graph**: Single-instance processing pipeline
 
-```env
-# LLM Provider Configuration
-LLM_PROVIDER=openai                    # or "ollama" for self-hosted models
-OPENAI_API_KEY=your_openai_api_key     # Required for OpenAI provider
+### Technical Qualification Analysis Engine
+The core prompt template (`deepenclient_agent.py:29-71`) generates structured briefings with:
 
-# Ollama Configuration (when LLM_PROVIDER=ollama)
-OLLAMA_BASE_URL=http://localhost:15000 # Ollama server URL
-OLLAMA_MODEL=deepseek-r1:8b           # Model name
-OLLAMA_API_KEY=your_ollama_key        # Optional API key for secured Ollama instances
-```
+**Business Goal Analysis**:
+- Core business objectives identification
+- AS-IS technical situation hypotheses
+- Technical challenge categorization
 
-## Development Notes
+**Strategic Question Generation**:
+- Level 1: Surface-level business questions
+- Level 2: Technical depth questions  
+- Level 3: Strategic implementation questions
+- Intent-driven question design for sales conversations
 
-### Research System Design
-- **Multi-Provider LLM Support**: Seamless switching between OpenAI and Ollama providers
-- **Intelligent Search Strategy**: LLM-powered company profiling and customized query generation
-- **Robust Error Handling**: Extensive JSON parsing fallbacks and connection error recovery
-- **Adaptive Iteration**: Quality-based feedback loops with targeted data collection
-- **Official Name Detection**: LLM validates and finds accurate English company names
-- **Korean/English Support**: Bilingual analysis capabilities with Korean output preference
+### Interactive Chat Interface
+The chat system (`deepenclient_agent.py:353-464`) provides:
+- **Real-time Input**: Line-by-line meeting log entry
+- **Background Processing**: Timer-driven analysis every 30 seconds
+- **Manual Triggers**: On-demand processing commands
+- **Status Monitoring**: Current state and processing timeline
+- **Session Management**: Graceful exit with final analysis
 
-### Web Application Architecture  
-- **Next.js 15.5.2** with TypeScript support and React 19.1.0
-- **TailwindCSS v4** for modern styling with PostCSS integration
-- **Recharts** for data visualization and analytics dashboards
-- **Axios** for HTTP API communication with Python backend
-- **Lucide React** for consistent modern iconography
-
-### Backend Architecture
-- **LangChain/LangGraph**: Agent orchestration and state management
-- **DuckDuckGo Search**: Primary data collection source (no API key required)
-- **SQLite**: Lightweight database with context manager patterns
-- **Python-dotenv**: Environment variable management
-
-## File Structure Overview
-
-### Core Research Files
-- `agent_graph.py` - Main multi-agent workflow with LangGraph StateGraph and LLM integration
-- `main.py` - Interactive standalone research application
-- `api_main.py` - API-compatible research endpoint for web integration
-
-### Database & Persistence
-- `database/models.py` - SQLite schema and context manager-based database operations
-
-### Web Application  
-- `agent-prepper-web/` - Next.js 15.5.2 frontend with TypeScript and Tailwind CSS v4
-- `agent-prepper-web/src/app/api/research/route.ts` - API endpoint for Python backend integration
-- `agent-prepper-web/package.json` - Node.js dependencies and modern React setup
-
-### Configuration & Testing
-- `requirements.txt` - Python dependencies (10 core packages including LangChain/LangGraph)
-- `test_ollama.py` - Ollama connection testing utility
-- `.env` - Environment variables (LLM provider configuration and API keys)
-
-## Key Architecture Patterns
+## Development Patterns
 
 ### Error Resilience
-The system implements comprehensive error handling:
-- **JSON Response Parsing**: Multiple fallback strategies for different LLM response formats
-- **Search Fallbacks**: Graceful degradation when search queries fail  
-- **Provider Switching**: Seamless fallback between OpenAI and Ollama providers
-- **Database Transactions**: Context manager patterns for safe database operations
+Comprehensive error handling throughout the system:
+- **JSON Parsing Fallbacks**: Multiple strategies for LLM response parsing including markdown code block extraction and regex-based JSON extraction
+- **LLM Call Protection**: Try-catch blocks around all LLM interactions with fallback structures
+- **State Preservation**: Original state returned on processing failures
+- **Graceful Degradation**: Empty structures provided when analysis fails
 
-### Intelligent Data Flow
-1. **Company Profiling**: LLM analyzes basic search results to determine company characteristics
-2. **Smart Query Generation**: Customized search queries based on company profile
-3. **Quality Assessment**: LLM evaluates data completeness and identifies gaps
-4. **Targeted Collection**: Additional searches focused on missing information areas
-5. **Multi-format Output**: Both quick sales briefings and comprehensive narrative reports
+### Threading and Concurrency
+- **Background Timers**: Non-blocking periodic processing using `threading.Timer`
+- **Daemon Threads**: Background processing that doesn't prevent program exit
+- **Thread Safety**: Global state updates designed for concurrent access
+- **Resource Cleanup**: Timer cancellation and resource management
+
+### Prompt Engineering
+The system uses sophisticated prompt templates:
+- **Role-Based Prompts**: Expert AI Pre-Sales Engineer persona
+- **Incremental Analysis**: Integration of previous analysis with new notes
+- **Structured Output**: Enforced JSON schema for consistent results
+- **Context Preservation**: Accumulated notes maintained across iterations
+
+## Configuration and Environment
+
+### Required Environment Variables
+```env
+OPENAI_API_KEY=your_openai_api_key_here    # Required for GPT-5 access
+```
+
+### System Configuration
+- **Analysis Interval**: 30 seconds (configurable via `ANALYSIS_INTERVAL`)
+- **LLM Temperature**: 0 for consistent analysis output
+- **JSON Response Format**: Enforced for OpenAI provider
+- **Processing Timeout**: No explicit timeout (relies on OpenAI defaults)
+
+### Database Schema (SQLite)
+User-specific company research data with context manager patterns:
+- **Connection Management**: Automatic connection handling with proper cleanup
+- **Transaction Safety**: Rollback on errors, commit on success
+- **Row Factory**: Dict-like access to query results
+- **JSON Storage**: Flexible research data in TEXT fields
+
+## File Structure
+
+### Core System Files
+- `deepenclient_agent.py` - Main DeepenClient Agent with 3-step workflow implementation
+- `database/models.py` - SQLite schema and context manager-based database operations
+
+### Web Application (`/web` directory)
+- `package.json` - Web dependencies and scripts configuration
+- `vite.config.ts` - Vite build configuration with path aliases
+- `tsconfig.json` - TypeScript configuration with path mapping
+- `tailwind.config.js` - Tailwind CSS configuration with shadcn/ui theme
+- `components.json` - shadcn/ui component configuration
+- `.prettierrc` - Code formatting configuration
+- `src/` - React application source code
+  - `main.tsx` - Application entry point
+  - `App.tsx` - Root component with routing
+  - `pages/Dashboard.tsx` - Main dashboard component
+  - `lib/utils.ts` - Utility functions (cn helper)
+  - `index.css` - Global styles with Pretendard font
+
+### Configuration Files
+- `requirements.txt` - Python dependencies (10 packages including LangChain/LangGraph)
+- `plan.md` - Korean development plan outlining 3-phase service development
+- `workflow.md` - Detailed technical analysis of multi-agent workflow (legacy documentation)
+
+### Development Context
+- `.env` - Environment variables (OpenAI API key configuration)
+- `CLAUDE.md` - This documentation file for Claude Code guidance
+
+## Key Design Decisions
+
+### Real-time vs Batch Processing
+The system balances immediate responsiveness with processing efficiency:
+- **Immediate Log Capture**: No delay in meeting log reception
+- **Periodic Analysis**: Batched processing every 30 seconds for efficiency
+- **Manual Override**: On-demand processing for urgent analysis needs
+
+### State Management Strategy
+- **Global State Pattern**: Single source of truth for meeting analysis
+- **Incremental Updates**: Previous analysis integrated into new processing
+- **Memory Efficiency**: String concatenation for organized notes, JSON for structured data
+
+### User Experience Design
+- **Progressive Display**: Visual feedback for each processing step
+- **Status Transparency**: Clear indicators of system state and timing
+- **Command Flexibility**: Multiple input methods (logs, commands, status checks)
+- **Graceful Exit**: Final processing ensures no data loss on termination
+
+## Future Development Notes
+
+### Phase-based Development Plan (from plan.md)
+- **Phase 1** (Pre-meeting): Company research and industry analysis - NOT CURRENTLY IMPLEMENTED
+- **Phase 2** (During meeting): Real-time meeting analysis - CURRENT IMPLEMENTATION
+- **Phase 3** (Post-meeting): Report generation and export - PARTIALLY IMPLEMENTED
+
+### Potential Improvements
+- **Multi-language Support**: Korean output preferences mentioned in legacy code
+- **Enhanced Question Engine**: More sophisticated qualification question generation
+- **Meeting Context Memory**: Cross-session meeting history
+- **Integration APIs**: Export capabilities for sales engineering teams
+
+## Web Extension Architecture
+
+### Technology Stack
+- **Frontend Framework**: React 18 with TypeScript
+- **Build Tool**: Vite for fast development and optimized builds
+- **Styling**: Tailwind CSS with shadcn/ui components
+- **Font**: Pretendard for Korean/English text support
+- **Date/Time**: dayjs for lightweight date manipulation
+- **Icons**: Lucide React for consistent iconography
+- **Forms**: react-hook-form with Zod validation
+- **Notifications**: react-hot-toast for user feedback
+- **Routing**: React Router DOM for navigation
+
+### Development Standards
+- **Code Formatting**: Prettier with single quotes, 120 print width, trailing commas
+- **Component Architecture**: Atomic design with shadcn/ui as base layer
+- **Type Safety**: Strict TypeScript configuration with path mapping
+- **State Management**: React hooks with future consideration for Zustand/Redux
+- **Accessibility**: WCAG compliance through shadcn/ui foundation
+
+### Integration Points
+The web interface is designed to integrate with the existing terminal agent:
+- **Real-time Communication**: WebSocket or Server-Sent Events for live meeting analysis
+- **API Endpoints**: REST API to interface with Python backend
+- **State Synchronization**: Maintain parity between web and terminal sessions
+- **Export Functions**: Generate reports in multiple formats (PDF, JSON, Markdown)
