@@ -33,7 +33,10 @@ The `GraphState` TypedDict (`deepenclient_agent.py:73-78`) defines the core stat
 
 ### Setup and Dependencies
 ```bash
-# Install core Python dependencies
+# Install core Python dependencies (using requirements.txt)
+pip install -r requirements.txt
+
+# Or individual packages:
 pip install langgraph langchain langchain-openai python-dotenv pyboxen
 
 # Install web dependencies (in /web directory)
@@ -61,14 +64,22 @@ python deepenclient_agent.py
 
 #### Web Version
 ```bash
-# Run the web application
+# Start both frontend and API server together
+./start.sh
+
+# Or run individually:
+# 1. Start API server (port 8000)
+python api_server.py
+
+# 2. Start web frontend (port 3000) - in separate terminal
 cd web
 npm run dev
 
-# Available commands:
+# Available web commands:
 npm run build     # Build for production
-npm run lint      # Check code quality
+npm run lint      # Check code quality with ESLint
 npm run format    # Format code with Prettier
+npm run preview   # Preview production build
 ```
 
 ### Database Operations
@@ -184,7 +195,10 @@ User-specific company research data with context manager patterns:
 
 ### Core System Files
 - `deepenclient_agent.py` - Main DeepenClient Agent with 3-step workflow implementation
+- `api_server.py` - FastAPI web server providing REST endpoints for web frontend
+- `deepenclient_agent_gemini.py` - Alternative implementation using Gemini model
 - `database/models.py` - SQLite schema and context manager-based database operations
+- `start.sh` - Startup script to launch both API server and web frontend
 
 ### Web Application (`/web` directory)
 - `package.json` - Web dependencies and scripts configuration
@@ -204,6 +218,7 @@ User-specific company research data with context manager patterns:
 - `requirements.txt` - Python dependencies (10 packages including LangChain/LangGraph)
 - `plan.md` - Korean development plan outlining 3-phase service development
 - `workflow.md` - Detailed technical analysis of multi-agent workflow (legacy documentation)
+- `venv/` - Python virtual environment (if created locally)
 
 ### Development Context
 - `.env` - Environment variables (OpenAI API key configuration)
@@ -245,7 +260,8 @@ The system balances immediate responsiveness with processing efficiency:
 
 ### Technology Stack
 - **Frontend Framework**: React 18 with TypeScript
-- **Build Tool**: Vite for fast development and optimized builds
+- **Build Tool**: Vite for fast development and optimized builds (port 3000)
+- **Backend API**: FastAPI Python server (port 8000)
 - **Styling**: Tailwind CSS with shadcn/ui components
 - **Font**: Pretendard for Korean/English text support
 - **Date/Time**: dayjs for lightweight date manipulation
@@ -262,8 +278,30 @@ The system balances immediate responsiveness with processing efficiency:
 - **Accessibility**: WCAG compliance through shadcn/ui foundation
 
 ### Integration Points
-The web interface is designed to integrate with the existing terminal agent:
-- **Real-time Communication**: WebSocket or Server-Sent Events for live meeting analysis
-- **API Endpoints**: REST API to interface with Python backend
-- **State Synchronization**: Maintain parity between web and terminal sessions
-- **Export Functions**: Generate reports in multiple formats (PDF, JSON, Markdown)
+The web interface integrates with the terminal agent via FastAPI server:
+- **REST API Communication**: HTTP endpoints for meeting logs, summaries, and questions
+- **Session Management**: UUID-based session tracking with thread-safe state management
+- **Real-time Updates**: Frontend polls API every 5 minutes for auto-analysis
+- **CORS Enabled**: Cross-origin requests allowed from React development server
+- **State Synchronization**: Shared DeepenClient Agent instance between web and terminal
+
+### API Endpoints (api_server.py)
+```bash
+GET  /                    # API health check and session info
+POST /api/meeting-logs    # Add meeting log entries
+GET  /api/meeting-logs    # Retrieve all meeting logs for session
+GET  /api/summary         # Get organized meeting summary
+POST /api/process-summary # Trigger manual analysis processing
+GET  /api/questions       # Generate strategic questions from analysis
+```
+
+### Startup Scripts
+```bash
+# Make startup script executable (first time only)
+chmod +x start.sh
+
+# Comprehensive system startup (recommended)
+./start.sh
+# Starts: API server (port 8000) + Web frontend (port 3000)
+# Handles: Environment validation, process management, graceful shutdown
+```
