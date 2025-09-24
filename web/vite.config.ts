@@ -11,6 +11,8 @@ export default defineConfig({
   },
   server: {
     port: 3000,
+    host: '0.0.0.0',
     open: true,
+    allowedHosts: ['hojaelee.com:20000', 'hojaelee.com'],
   },
 });

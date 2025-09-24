@@ -1,31 +1,36 @@
 import { useState, useEffect, useRef } from 'react';
-import { Send, MessageSquare, FileText, Zap, Wifi, WifiOff, RefreshCw } from 'lucide-react';
+import { Send, MessageSquare, FileText, Zap, Wifi, WifiOff, RefreshCw, Settings, Clock, Search, Building, Home } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { useAPI, useMeetingLogs, useMeetingSummary, useQuestions, useAnalysis, useCapturedContext } from '@/lib/api';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useAPI, useMeetingLogs, useMeetingSummary, useQuestions, useAnalysis, useCapturedContext, processSummary, loadSessionData } from '@/lib/api';
 import toast from 'react-hot-toast';
 
 export default function Dashboard() {
   const [currentInput, setCurrentInput] = useState('');
-  const [nextAnalysisCountdown, setNextAnalysisCountdown] = useState(300); // 5 minutes = 300 seconds
-  const [nextContextCountdown, setNextContextCountdown] = useState(30); // 30 seconds = 30 seconds
+  const [analysisInterval, setAnalysisInterval] = useState(300); // 5 minutes = 300 seconds
+  const [nextAnalysisCountdown, setNextAnalysisCountdown] = useState(300);
+  const [customInterval, setCustomInterval] = useState('');
+  const [showCustomInput, setShowCustomInput] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
+  const [isContextAnalyzing, setIsContextAnalyzing] = useState(false);
+  const [isManualSummaryLoading, setIsManualSummaryLoading] = useState(false);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const contextCountdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const analysisIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const contextAnalysisIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const previousSummaryRef = useRef<string>('');
 
   // API hooks
   const { isConnected, sessionId } = useAPI();
-  const { logs: meetingLogs, isLoading: logsLoading, addLog, lastLogsCount } = useMeetingLogs();
+  const { logs: meetingLogs, isLoading: logsLoading, addLog, lastLogsCount, refreshLogs } = useMeetingLogs();
   const { summary, isLoading: summaryLoading, refreshSummary } = useMeetingSummary();
-  const { questions: analysisQuestions, isLoading: questionsLoading, generateQuestions } = useQuestions();
-  const { analysis, isLoading: analysisLoading, refreshAnalysis } = useAnalysis();
+  const { questions: analysisQuestions, analysis: questionsAnalysis, isLoading: questionsLoading, generateQuestions } = useQuestions();
+  const { analysis, refreshAnalysis } = useAnalysis();
   const { capturedContext, isLoading: contextLoading, refreshCapturedContext } = useCapturedContext();
 
   // Auto-scroll to bottom when new messages are added
@@ -35,35 +40,64 @@ export default function Dashboard() {
     }
   }, [meetingLogs]);
 
-  // Initialize all data when API connection is established
+  // Don't auto-initialize data on API connection - wait for first meeting log
+  // This prevents unnecessary API calls on page load
+
+  // Load persisted session data when sessionId becomes available
   useEffect(() => {
-    if (isConnected && sessionId) {
-      console.log('🔄 API connected, refreshing all data...', { sessionId });
-      // Refresh all data when connection is established (e.g., after browser refresh)
+    const loadPersistedData = async () => {
+      if (!sessionId || !isConnected) return;
+
+      try {
+        console.log('📂 Loading persisted session data for:', sessionId);
+        const data = await loadSessionData(sessionId);
+
+        if (data.error) {
+          console.log('ℹ️ No persisted data found, starting fresh session');
+          return;
+        }
+
+        if (data.restored && (data.meeting_logs?.length > 0 || data.meeting_summary || data.captured_context || data.strategic_questions?.length > 0)) {
+          console.log('✅ Session data restored:', {
+            logs: data.meeting_logs?.length || 0,
+            hasSummary: !!data.meeting_summary,
+            hasContext: !!data.captured_context,
+            hasQuestions: !!data.strategic_questions?.length
+          });
+
+          toast.success('이전 미팅 데이터가 복원되었습니다');
+
+          // Refresh all data hooks to load the restored data
+          refreshLogs();
+          refreshSummary();
+          refreshCapturedContext();
+        }
+      } catch (error) {
+        console.error('❌ Failed to load persisted data:', error);
+        toast.error('이전 데이터 불러오기 실패');
+      }
+    };
+
+    loadPersistedData();
+  }, [sessionId, isConnected]); // Trigger when sessionId becomes available
+
+  // Initialize data only when first meeting log is added
+  useEffect(() => {
+    if (meetingLogs.length > 0 && isConnected && sessionId) {
+      console.log('🎯 First meeting log detected, initializing data:', {
+        logsLength: meetingLogs.length,
+        hasAnalysis: !!analysis
+      });
+
+      // Load existing summary when we have actual logs
       refreshSummary();
-      refreshCapturedContext();
     }
-  }, [isConnected, sessionId]);
+  }, [meetingLogs.length, isConnected, sessionId]); // Only trigger when logs count changes
 
-  // Initialize data on component mount if we have existing meeting logs
-  useEffect(() => {
-    console.log('🔄 Initial data loading effect triggered', {
-      logsLength: meetingLogs.length,
-      hasAnalysis: !!analysis
-    });
-
-    // Only run initial load once when component mounts and we have existing logs
-    if (meetingLogs.length >= 2 && capturedContext === null) {
-      console.log('🚀 Loading initial captured context data...');
-      // Force refresh by not passing logs count to bypass optimization on initial load
-      refreshCapturedContext();
-    }
-  }, [meetingLogs.length, capturedContext]); // Dependency on capturedContext to prevent re-runs
-
-  // Countdown timer effect for meeting summary (5 minutes)
+  // Countdown timer effect for meeting summary (configurable interval)
   useEffect(() => {
     if (meetingLogs.length === 0) {
-      setNextAnalysisCountdown(300);
+      setNextAnalysisCountdown(analysisInterval);
       return;
     }
 
@@ -75,7 +109,7 @@ export default function Dashboard() {
     countdownIntervalRef.current = setInterval(() => {
       setNextAnalysisCountdown((prev) => {
         if (prev <= 1) {
-          return 300; // Reset to 300 (5 minutes) when it reaches 0
+          return analysisInterval; // Reset to configured interval when it reaches 0
         }
         return prev - 1;
       });
@@ -86,75 +120,55 @@ export default function Dashboard() {
         clearInterval(countdownIntervalRef.current);
       }
     };
-  }, [meetingLogs.length]);
+  }, [meetingLogs.length, analysisInterval]);
 
-  // Countdown timer effect for captured context (30 seconds)
-  useEffect(() => {
-    if (meetingLogs.length < 2) {
-      setNextContextCountdown(30);
-      return;
-    }
 
-    // Start context countdown timer
-    if (contextCountdownIntervalRef.current) {
-      clearInterval(contextCountdownIntervalRef.current);
-    }
-
-    contextCountdownIntervalRef.current = setInterval(() => {
-      setNextContextCountdown((prev) => {
-        if (prev <= 1) {
-          return 30; // Reset to 30 seconds when it reaches 0
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => {
-      if (contextCountdownIntervalRef.current) {
-        clearInterval(contextCountdownIntervalRef.current);
-      }
-    };
-  }, [meetingLogs.length]);
-
-  // Auto-update meeting summary every 5 minutes
+  // Auto-update meeting summary based on configured interval
   useEffect(() => {
     if (meetingLogs.length === 0) return;
 
-    // Only start processing if we have enough content (2+ logs)
-    if (meetingLogs.length >= 2) {
-      // Initial summary update (non-blocking) - pass current logs count
-      refreshSummary(meetingLogs.length);
+    // Don't immediately process single logs - wait for timer or more content
 
-      // Trigger background processing for meaningful analysis
-      setTimeout(() => {
-        fetch('http://localhost:8000/api/process-summary', { method: 'POST' })
-          .catch(console.error);
-      }, 1000); // Wait 1 second for better performance
-    }
-
-    // Set up 5-minute interval only if we have enough content
-    if (meetingLogs.length >= 2) {
+    // Set up configurable interval if we have any content
+    if (meetingLogs.length >= 1) {
       if (analysisIntervalRef.current) {
         clearInterval(analysisIntervalRef.current);
       }
 
       analysisIntervalRef.current = setInterval(() => {
-        // Regular summary refresh (non-blocking) - pass current logs count
-        refreshSummary(meetingLogs.length);
+        console.log(`🕐 ${analysisInterval / 60}분 타이머: 미팅 요약 자동 업데이트 시작`);
 
-        // Trigger background processing if needed
-        fetch('http://localhost:8000/api/process-summary', { method: 'POST' })
-          .catch(console.error);
+        // Show loading state during auto-processing
+        const processAutoSummary = async () => {
+          try {
+            console.log('⏰ 자동 타이머: 즉시 로딩 상태 표시');
+
+            // Show immediate loading feedback for timer-triggered processing
+            setIsManualSummaryLoading(true);
+
+            // Trigger background processing first
+            await processSummary();
+            console.log('✅ 자동 타이머: 백그라운드 처리 완료');
+
+            // Then refresh summary to get updated content
+            await refreshSummary(meetingLogs.length);
+          } catch (error) {
+            console.error('❌ 자동 타이머 처리 실패:', error);
+          } finally {
+            setIsManualSummaryLoading(false);
+          }
+        };
+
+        processAutoSummary();
 
         // Reset countdown
-        setNextAnalysisCountdown(300);
-      }, 300000); // 300000ms = 5 minutes
+        setNextAnalysisCountdown(analysisInterval);
+      }, analysisInterval * 1000); // Convert seconds to milliseconds
     }
 
-    // Reset countdown when we reach the threshold
-    if (meetingLogs.length === 2) {
-      setNextAnalysisCountdown(299); // 299 seconds since we wait 1 second
-      setNextContextCountdown(29); // 29 seconds since we wait 1 second
+    // Reset countdown when we start processing
+    if (meetingLogs.length === 1) {
+      setNextAnalysisCountdown(analysisInterval - 1); // Start countdown from interval - 1
     }
 
     return () => {
@@ -162,38 +176,43 @@ export default function Dashboard() {
         clearInterval(analysisIntervalRef.current);
       }
     };
-  }, [meetingLogs.length]); // Only depend on logs length, not the function
+  }, [meetingLogs.length, analysisInterval]); // Depend on both logs length and interval
 
-  // Auto-refresh captured context analysis every 30 seconds
+  // Trigger captured context when summary is actually created/updated
   useEffect(() => {
-    console.log('🔄 Context analysis effect triggered, logs count:', meetingLogs.length);
+    const currentSummary = summary?.organized_notes || '';
+    const previousSummary = previousSummaryRef.current;
 
-    if (meetingLogs.length < 2) {
-      console.log('⏭️ Not enough logs for context analysis');
-      return;
+    // Trigger when we have a meaningful summary (regardless of previous state)
+    if (currentSummary &&
+        currentSummary.trim().length > 50 && // Minimum content length
+        currentSummary !== '처리 중...' && // Not processing message
+        currentSummary !== '아직 미팅 로그가 없습니다.' && // Not empty message
+        previousSummary !== currentSummary) { // Summary actually changed
+
+      console.log('📄 Meeting summary 생성/업데이트됨, captured context 트리거...');
+      console.log('📊 Previous summary length:', previousSummary.length);
+      console.log('📊 Current summary length:', currentSummary.length);
+      console.log('📝 Meeting logs count:', meetingLogs.length);
+
+      // Show immediate feedback that context analysis is starting
+      setIsContextAnalyzing(true);
+
+      // Trigger captured context when summary is ready
+      refreshCapturedContext(meetingLogs.length).finally(() => {
+        setIsContextAnalyzing(false);
+      });
+
+      // Also trigger strategic questions generation automatically
+      console.log('📄 Meeting summary 업데이트됨, strategic questions도 자동 생성...');
+      generateQuestions(meetingLogs.length).catch(error => {
+        console.error('❌ Auto questions generation failed:', error);
+      });
     }
 
-    // Clear existing interval
-    if (contextAnalysisIntervalRef.current) {
-      clearInterval(contextAnalysisIntervalRef.current);
-    }
-
-    console.log('⏰ Setting up 30-second context analysis interval');
-
-    // Set up 30-second interval for captured context
-    contextAnalysisIntervalRef.current = setInterval(() => {
-      console.log('🔄 30-second interval triggered, refreshing captured context...');
-      refreshCapturedContext(meetingLogs.length);
-      // Reset context countdown when captured context runs
-      setNextContextCountdown(30);
-    }, 30000); // 30000ms = 30 seconds
-
-    return () => {
-      if (contextAnalysisIntervalRef.current) {
-        clearInterval(contextAnalysisIntervalRef.current);
-      }
-    };
-  }, [meetingLogs.length]); // Only depend on logs length
+    // Update the ref to track the current summary
+    previousSummaryRef.current = currentSummary;
+  }, [summary?.organized_notes, meetingLogs.length, refreshCapturedContext]);
 
   const addMeetingLog = async () => {
     if (!currentInput.trim() || isSubmitting) return;
@@ -213,19 +232,6 @@ export default function Dashboard() {
     }
   };
 
-  const handleGenerateQuestions = async () => {
-    if (meetingLogs.length === 0) {
-      toast.error('먼저 미팅 로그를 추가해주세요');
-      return;
-    }
-
-    try {
-      await generateQuestions(meetingLogs.length);
-      toast.success('전략적 질문이 생성되었습니다');
-    } catch (error) {
-      toast.error('질문 생성에 실패했습니다');
-    }
-  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey && !isSubmitting && !isComposing) {
@@ -250,41 +256,55 @@ export default function Dashboard() {
     }
 
     try {
-      // Trigger background processing manually
-      await fetch('http://localhost:8000/api/process-summary', { method: 'POST' });
+      console.log('🔄 수동 요약 요청: 즉시 로딩 상태 표시');
 
-      // Refresh summary after processing - force refresh by not passing logs count
-      await refreshSummary();
+      // Show immediate loading feedback
+      setIsManualSummaryLoading(true);
+
+      // Trigger background processing manually
+      await processSummary();
+
+      // Force refresh to get the updated content after processing
+      await refreshSummary(undefined, true);
 
       // Reset countdown timer
-      setNextAnalysisCountdown(300);
+      setNextAnalysisCountdown(analysisInterval);
 
       toast.success('미팅 요약이 업데이트되었습니다');
     } catch (error) {
       toast.error('미팅 요약 업데이트에 실패했습니다');
+    } finally {
+      setIsManualSummaryLoading(false);
     }
   };
 
-  const handleManualContextRefresh = async () => {
-    if (meetingLogs.length === 0) {
-      toast.error('먼저 미팅 로그를 추가해주세요');
+  // Removed handleManualContextRefresh - context updates automatically when summary changes
+
+  const handleIntervalChange = (value: string) => {
+    if (value === 'custom') {
+      setShowCustomInput(true);
+    } else {
+      setShowCustomInput(false);
+      const intervalSeconds = parseInt(value) * 60; // Convert minutes to seconds
+      setAnalysisInterval(intervalSeconds);
+      setNextAnalysisCountdown(intervalSeconds);
+      toast.success(`분석 간격이 ${parseInt(value)}분으로 설정되었습니다`);
+    }
+  };
+
+  const handleCustomIntervalSubmit = () => {
+    const minutes = parseInt(customInterval);
+    if (isNaN(minutes) || minutes < 1 || minutes > 60) {
+      toast.error('1분에서 60분 사이의 값을 입력해주세요');
       return;
     }
 
-    console.log('🔄 Manual context refresh triggered');
-
-    try {
-      // Force refresh by not passing logs count - this bypasses the optimization
-      await refreshAnalysis();
-
-      // Reset context countdown timer
-      setNextContextCountdown(30);
-
-      toast.success('컨텍스트 분석이 업데이트되었습니다');
-    } catch (error) {
-      console.error('❌ Manual context refresh failed:', error);
-      toast.error('컨텍스트 분석 업데이트에 실패했습니다');
-    }
+    const intervalSeconds = minutes * 60;
+    setAnalysisInterval(intervalSeconds);
+    setNextAnalysisCountdown(intervalSeconds);
+    setShowCustomInput(false);
+    setCustomInterval('');
+    toast.success(`분석 간격이 ${minutes}분으로 설정되었습니다`);
   };
 
   return (
@@ -294,6 +314,26 @@ export default function Dashboard() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold text-foreground">DeepenClient</h1>
             <p className="text-muted-foreground mt-2 text-sm sm:text-base">Fill your tech gap fast with AI</p>
+            <div className="flex gap-2 mt-3">
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/" className="flex items-center gap-2">
+                  <Home className="h-4 w-4" />
+                  홈
+                </Link>
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/prospect-research" className="flex items-center gap-2">
+                  <Building className="h-4 w-4" />
+                  회사 조사 (Phase 1)
+                </Link>
+              </Button>
+              <Button variant="default" size="sm" asChild>
+                <Link to="/meeting-intelligence" className="flex items-center gap-2">
+                  <MessageSquare className="h-4 w-4" />
+                  미팅 분석 (Phase 2)
+                </Link>
+              </Button>
+            </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {isConnected ? (
@@ -309,7 +349,7 @@ export default function Dashboard() {
             )}
             {sessionId && (
               <span className="text-xs text-muted-foreground">
-                Session: {sessionId.slice(0, 8)}...
+                Session: {sessionId.slice(0, 8)}
               </span>
             )}
           </div>
@@ -330,7 +370,7 @@ export default function Dashboard() {
               <ScrollArea className="flex-1 max-h-[300px] border rounded-lg p-3" ref={scrollAreaRef}>
                 {meetingLogs.length === 0 ? (
                   <p className="text-muted-foreground text-center py-4">
-                    미팅 내용을 아래에 입력해주세요...
+                    미팅 내용을 아래에 입력해주세요
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -347,7 +387,7 @@ export default function Dashboard() {
               </ScrollArea>
               <div className="flex gap-2">
                 <Input
-                  placeholder="미팅 로그를 한 줄씩 입력하세요..."
+                  placeholder="미팅 로그를 한 줄씩 입력하세요"
                   value={currentInput}
                   onChange={(e) => setCurrentInput(e.target.value)}
                   onKeyDown={handleKeyDown}
@@ -372,66 +412,36 @@ export default function Dashboard() {
           <Card className="h-full flex flex-col max-h-full">
             <CardHeader className="pb-4 flex-shrink-0">
               <CardTitle className="flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <FileText className="h-5 w-5" />
-                    Captured Context
-                    {analysisLoading && <div className="h-2 w-2 bg-primary rounded-full animate-pulse" />}
-                  </div>
-                  <Button
-                    onClick={handleManualContextRefresh}
-                    disabled={meetingLogs.length === 0 || analysisLoading}
-                    variant="outline"
-                    size="sm"
-                  >
-                    <RefreshCw className={`h-4 w-4 ${analysisLoading ? 'animate-spin' : ''}`} />
-                  </Button>
+                <div className="flex items-center gap-2">
+                  <FileText className="h-5 w-5" />
+                  Captured Context
+                  {(contextLoading || isContextAnalyzing) && <div className="h-2 w-2 bg-primary rounded-full animate-pulse" />}
                 </div>
-                {meetingLogs.length >= 2 && (
-                  <div className="text-xs text-muted-foreground flex items-center gap-1">
-                    <span className="hidden sm:inline">다음 자동 분석:</span>
-                    <span className="sm:hidden">다음:</span>
-                    <span className={`font-mono px-2 py-1 rounded-md ${
-                      nextContextCountdown <= 5
-                        ? 'bg-red-100 text-red-600'
-                        : nextContextCountdown <= 10
-                          ? 'bg-yellow-100 text-yellow-600'
-                          : 'bg-green-100 text-green-600'
-                    }`}>
-                      {nextContextCountdown}s
-                    </span>
-                  </div>
-                )}
               </CardTitle>
             </CardHeader>
             <CardContent className="flex-1 pb-4 min-h-0">
               <ScrollArea className="h-full min-h-[200px] max-h-[400px] border rounded-lg p-3">
-                {analysis ? (
+                {capturedContext && Object.keys(capturedContext).length > 0 ? (
                   <div className="space-y-4 pr-4">
-                    {/* Debug analysis structure */}
-                    {console.log('🔍 Analysis object:', analysis)}
+                    {/* Debug captured context structure */}
+                    {console.log('🔍 Captured Context object:', capturedContext)}
+                    {console.log('🔍 Captured Context type:', typeof capturedContext)}
+                    {console.log('🔍 Captured Context keys:', Object.keys(capturedContext || {}))}
 
-                    {/* Current System Hypothesis */}
-                    {analysis.technical_analysis?.current_system_hypothesis && (
+                    {/* Technical Keywords */}
+                    {capturedContext.technical_keywords && capturedContext.technical_keywords.length > 0 && (
                       <div>
-                        <h4 className="text-sm font-semibold text-foreground mb-2">🏗️ 현재 시스템 추정</h4>
-                        <p className="text-xs text-muted-foreground mb-3">
-                          {analysis.technical_analysis.current_system_hypothesis}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Keyword Glossary */}
-                    {analysis.keyword_glossary && analysis.keyword_glossary.length > 0 && (
-                      <div>
-                        <h4 className="text-sm font-semibold text-foreground mb-2">📖 키워드 사전</h4>
+                        <h4 className="text-sm font-semibold text-foreground mb-2">🔤 기술 키워드</h4>
                         <div className="space-y-2">
-                          {analysis.keyword_glossary.slice(0, 3).map((item, index) => (
+                          {capturedContext.technical_keywords.slice(0, 3).map((item, index) => (
                             <div key={index} className="border-l-2 border-blue-200 pl-3">
                               <div className="text-xs font-medium text-foreground">{item.term}</div>
-                              <div className="text-xs text-muted-foreground">{item.definition}</div>
+                              <div className="text-xs text-muted-foreground mb-1">{item.definition}</div>
+                              {item.customer_context && (
+                                <div className="text-xs text-blue-600 mb-1">🔍 고객 맥락: {item.customer_context}</div>
+                              )}
                               {item.understanding_tip && (
-                                <div className="text-xs text-blue-600 mt-1">💡 {item.understanding_tip}</div>
+                                <div className="text-xs text-green-600">💡 {item.understanding_tip}</div>
                               )}
                             </div>
                           ))}
@@ -439,43 +449,74 @@ export default function Dashboard() {
                       </div>
                     )}
 
-                    {/* Technical Explanations for Sales */}
-                    {analysis.technical_analysis?.technical_explanations_for_sales &&
-                     analysis.technical_analysis.technical_explanations_for_sales.length > 0 && (
+                    {/* Current Technical Environment */}
+                    {capturedContext.technical_environment && (
                       <div>
-                        <h4 className="text-sm font-semibold text-foreground mb-2">🔧 세일즈 가이드</h4>
+                        <h4 className="text-sm font-semibold text-foreground mb-2">🏗️ 기술 환경</h4>
                         <div className="space-y-2">
-                          {analysis.technical_analysis.technical_explanations_for_sales.slice(0, 2).map((item, index) => (
-                            <div key={index} className="border-l-2 border-green-200 pl-3">
-                              <div className="text-xs font-medium text-foreground">[{item.technical_concept}]</div>
-                              <div className="text-xs text-muted-foreground mb-1">{item.simple_explanation}</div>
-                              <div className="text-xs text-green-600">🔍 {item.business_context}</div>
+                          {capturedContext.technical_environment.current_systems && (
+                            <div className="border-l-2 border-green-200 pl-3">
+                              <div className="text-xs font-medium text-foreground">현재 시스템</div>
+                              <div className="text-xs text-muted-foreground">{capturedContext.technical_environment.current_systems}</div>
+                            </div>
+                          )}
+                          {capturedContext.technical_environment.technical_challenges && (
+                            <div className="border-l-2 border-orange-200 pl-3">
+                              <div className="text-xs font-medium text-foreground">기술적 문제점</div>
+                              <div className="text-xs text-muted-foreground">{capturedContext.technical_environment.technical_challenges}</div>
+                            </div>
+                          )}
+                          {capturedContext.technical_environment.key_insights && capturedContext.technical_environment.key_insights.length > 0 && (
+                            <div className="border-l-2 border-purple-200 pl-3">
+                              <div className="text-xs font-medium text-foreground">핵심 인사이트</div>
+                              <div className="space-y-1">
+                                {capturedContext.technical_environment.key_insights.slice(0, 2).map((insight, idx) => (
+                                  <div key={idx} className="text-xs text-muted-foreground">• {insight}</div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Sales Understanding Notes */}
+                    {capturedContext.sales_understanding_notes && capturedContext.sales_understanding_notes.length > 0 && (
+                      <div>
+                        <h4 className="text-sm font-semibold text-foreground mb-2">💼 세일즈 이해 노트</h4>
+                        <div className="space-y-1">
+                          {capturedContext.sales_understanding_notes.slice(0, 3).map((note, index) => (
+                            <div key={index} className="text-xs text-muted-foreground border-l-2 border-yellow-200 pl-3">
+                              • {note}
                             </div>
                           ))}
                         </div>
                       </div>
                     )}
-
-                    {/* Information Depth Assessment */}
-                    {analysis.adaptive_questions?.information_depth_assessment && (
-                      <div>
-                        <h4 className="text-sm font-semibold text-foreground mb-2">📊 정보 수집 현황</h4>
-                        <div className="text-xs text-muted-foreground">
-                          {analysis.adaptive_questions.information_depth_assessment.includes('초기') && '🌱 초기 단계'}
-                          {analysis.adaptive_questions.information_depth_assessment.includes('중간') && '🌿 중간 단계'}
-                          {analysis.adaptive_questions.information_depth_assessment.includes('심화') && '🌳 심화 단계'}
-                        </div>
-                      </div>
-                    )}
+                  </div>
+                ) : (contextLoading || isContextAnalyzing) ? (
+                  <div className="text-center py-8">
+                    <div className="flex items-center justify-center gap-2 mb-4">
+                      <RefreshCw className="h-5 w-5 animate-spin text-primary" />
+                      <span className="text-sm font-medium text-primary">컨텍스트 분석 중</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      잠시만 기다려주세요. AI가 핵심 키워드와 맥락을 추출하고 있습니다.
+                    </div>
                   </div>
                 ) : meetingLogs.length === 0 ? (
                   <p className="text-muted-foreground text-center py-4">
-                    미팅 로그를 추가하면 핵심 컨텍스트가 자동으로 추출됩니다...
+                    미팅 로그를 추가하면 핵심 컨텍스트와 그에 대한 설명이 제공됩니다
+                  </p>
+                ) : !summary?.organized_notes || summary.organized_notes === '처리 중...' || summary.organized_notes === '아직 미팅 로그가 없습니다.' ? (
+                  <p className="text-muted-foreground text-center py-4">
+                    미팅 요약이 생성되면 컨텍스트가 자동으로 추출됩니다
                   </p>
                 ) : (
-                  <p className="text-muted-foreground text-center py-4">
-                    아직 포착된 중요 키워드나 맥락이 없습니다.
-                  </p>
+                  <div className="text-muted-foreground text-center py-4">
+                    <p>아직 포착된 중요 키워드나 맥락이 없습니다.</p>
+                    <p className="text-xs mt-2">미팅 요약이 생성되면 자동으로 생성됩니다.</p>
+                  </div>
                 )}
               </ScrollArea>
             </CardContent>
@@ -488,34 +529,95 @@ export default function Dashboard() {
         {/* Strategic Questions */}
         <Card>
           <CardHeader>
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <CardTitle className="flex items-center gap-2">
-                <Zap className="h-5 w-5" />
-                Strategic Questions
-              </CardTitle>
-              <Button
-                onClick={handleGenerateQuestions}
-                disabled={meetingLogs.length === 0 || questionsLoading}
-                variant="default"
-                className="w-full sm:w-auto"
-              >
-                {questionsLoading ? '질문 생성 중...' : "질문 생성"}
-              </Button>
-            </div>
+            <CardTitle className="flex items-center gap-2">
+              <Zap className="h-5 w-5" />
+              Strategic Questions
+              {questionsLoading && <div className="h-2 w-2 bg-primary rounded-full animate-pulse" />}
+            </CardTitle>
           </CardHeader>
           <CardContent>
-            {analysisQuestions.length === 0 ? (
+            {questionsLoading ? (
+              <div className="text-center py-8">
+                <div className="flex items-center justify-center gap-2 mb-4">
+                  <RefreshCw className="h-5 w-5 animate-spin text-primary" />
+                  <span className="text-sm font-medium text-primary">전략적 질문 생성 중</span>
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  잠시만 기다려주세요. AI가 전략적 질문을 생성하고 있습니다.
+                </div>
+              </div>
+            ) : (!questionsAnalysis || !questionsAnalysis.level_1_surface_questions) && analysisQuestions.length === 0 ? (
               <p className="text-muted-foreground text-center py-4">
-                "질문 생성" 버튼을 클릭하면 전략적 질문이 생성됩니다
+                미팅 요약이 생성되면 전략적 질문이 자동으로 생성됩니다
               </p>
             ) : (
-              <div className="space-y-2">
-                {analysisQuestions.map((question, index) => (
-                  <div key={index} className="flex items-start gap-2">
-                    <span className="text-primary font-medium">{index + 1}.</span>
-                    <p className="text-sm">{question}</p>
+              <div className="space-y-4">
+                {/* Show LLM-generated strategic questions by level if available */}
+                {questionsAnalysis && (questionsAnalysis.level_1_surface_questions || questionsAnalysis.level_2_technical_questions || questionsAnalysis.level_3_strategic_questions) ? (
+                  <>
+                    {/* Level 1 - Surface Questions */}
+                    {questionsAnalysis.level_1_surface_questions && questionsAnalysis.level_1_surface_questions.length > 0 && (
+                      <div>
+                        <h4 className="text-sm font-semibold text-blue-600 mb-2 flex items-center gap-1">
+                          🔍 Level 1 - 기본 정보 확인
+                        </h4>
+                        <div className="space-y-2 ml-2">
+                          {questionsAnalysis.level_1_surface_questions.map((question: string, index: number) => (
+                            <div key={`l1-${index}`} className="flex items-start gap-2 border-l-2 border-blue-200 pl-3">
+                              <span className="text-blue-600 font-medium text-xs">{index + 1}.</span>
+                              <p className="text-sm text-foreground">{question}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Level 2 - Technical Questions */}
+                    {questionsAnalysis.level_2_technical_questions && questionsAnalysis.level_2_technical_questions.length > 0 && (
+                      <div>
+                        <h4 className="text-sm font-semibold text-orange-600 mb-2 flex items-center gap-1">
+                          🔬 Level 2 - 기술적 심화
+                        </h4>
+                        <div className="space-y-2 ml-2">
+                          {questionsAnalysis.level_2_technical_questions.map((question: string, index: number) => (
+                            <div key={`l2-${index}`} className="flex items-start gap-2 border-l-2 border-orange-200 pl-3">
+                              <span className="text-orange-600 font-medium text-xs">{index + 1}.</span>
+                              <p className="text-sm text-foreground">{question}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Level 3 - Strategic Questions */}
+                    {questionsAnalysis.level_3_strategic_questions && questionsAnalysis.level_3_strategic_questions.length > 0 && (
+                      <div>
+                        <h4 className="text-sm font-semibold text-purple-600 mb-2 flex items-center gap-1">
+                          🎯 Level 3 - 전략적 심화
+                        </h4>
+                        <div className="space-y-2 ml-2">
+                          {questionsAnalysis.level_3_strategic_questions.map((question: string, index: number) => (
+                            <div key={`l3-${index}`} className="flex items-start gap-2 border-l-2 border-purple-200 pl-3">
+                              <span className="text-purple-600 font-medium text-xs">{index + 1}.</span>
+                              <p className="text-sm text-foreground">{question}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  /* Fallback to basic questions if LLM analysis not available */
+                  <div className="space-y-2">
+                    <h4 className="text-sm font-semibold text-muted-foreground mb-2">📝 기본 질문</h4>
+                    {analysisQuestions.map((question, index) => (
+                      <div key={index} className="flex items-start gap-2">
+                        <span className="text-primary font-medium">{index + 1}.</span>
+                        <p className="text-sm">{question}</p>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             )}
           </CardContent>
@@ -529,50 +631,127 @@ export default function Dashboard() {
                 <div className="flex items-center gap-2">
                   <FileText className="h-5 w-5" />
                   Meeting Summary
-                  {summaryLoading && <div className="h-2 w-2 bg-primary rounded-full animate-pulse" />}
+                  {(summaryLoading || isManualSummaryLoading) && (
+                    <div className="flex items-center gap-1 text-primary">
+                      <RefreshCw className="h-3 w-3 animate-spin" />
+                      <span className="text-xs">처리 중</span>
+                    </div>
+                  )}
                 </div>
                 <Button
                   onClick={handleManualSummarize}
-                  disabled={meetingLogs.length === 0 || summaryLoading}
+                  disabled={meetingLogs.length === 0 || summaryLoading || isManualSummaryLoading}
                   variant="outline"
                   size="sm"
                 >
-                  <RefreshCw className={`h-4 w-4 ${summaryLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`h-4 w-4 ${(summaryLoading || isManualSummaryLoading) ? 'animate-spin' : ''}`} />
                 </Button>
               </div>
               {meetingLogs.length > 0 && (
-                <div className="text-xs text-muted-foreground flex items-center gap-1">
-                  <span className="hidden sm:inline">다음 자동 분석:</span>
-                  <span className="sm:hidden">다음:</span>
-                  <span className={`font-mono px-2 py-1 rounded-md ${
-                    nextAnalysisCountdown <= 30
-                      ? 'bg-red-100 text-red-600'
-                      : nextAnalysisCountdown <= 60
-                        ? 'bg-yellow-100 text-yellow-600'
-                        : 'bg-green-100 text-green-600'
-                  }`}>
-                    {Math.floor(nextAnalysisCountdown / 60)}m {nextAnalysisCountdown % 60}s
-                  </span>
+                <div className="flex flex-col gap-2">
+                  <div className="text-xs text-muted-foreground flex items-center gap-1">
+                    <span className="hidden sm:inline">다음 자동 분석:</span>
+                    <span className="sm:hidden">다음:</span>
+                    <span className={`font-mono px-2 py-1 rounded-md ${
+                      nextAnalysisCountdown <= 30
+                        ? 'bg-red-100 text-red-600'
+                        : nextAnalysisCountdown <= 60
+                          ? 'bg-yellow-100 text-yellow-600'
+                          : 'bg-green-100 text-green-600'
+                    }`}>
+                      {Math.floor(nextAnalysisCountdown / 60)}m {nextAnalysisCountdown % 60}s
+                    </span>
+                  </div>
+
+                  {/* Analysis Interval Settings */}
+                  <div className="flex items-center gap-2 text-xs">
+                    <Clock className="h-3 w-3 text-muted-foreground" />
+                    <span className="text-muted-foreground">분석 간격:</span>
+                    <Select value={analysisInterval === 300 ? '5' : analysisInterval === 600 ? '10' : analysisInterval === 900 ? '15' : analysisInterval === 1200 ? '20' : 'custom'} onValueChange={handleIntervalChange}>
+                      <SelectTrigger className="w-20 h-6 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="5">5분</SelectItem>
+                        <SelectItem value="10">10분</SelectItem>
+                        <SelectItem value="15">15분</SelectItem>
+                        <SelectItem value="20">20분</SelectItem>
+                        <SelectItem value="custom">직접입력</SelectItem>
+                      </SelectContent>
+                    </Select>
+
+                    {showCustomInput && (
+                      <div className="flex items-center gap-1">
+                        <Input
+                          type="number"
+                          placeholder="분"
+                          value={customInterval}
+                          onChange={(e) => setCustomInterval(e.target.value)}
+                          className="w-16 h-6 text-xs"
+                          min="1"
+                          max="60"
+                        />
+                        <Button
+                          onClick={handleCustomIntervalSubmit}
+                          size="sm"
+                          className="h-6 px-2 text-xs"
+                        >
+                          설정
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </CardTitle>
           </CardHeader>
           <CardContent className="flex-1 pb-4 min-h-0">
-            <ScrollArea className="h-full min-h-[200px] max-h-[400px] border rounded-lg p-3">
-              {summary?.organized_notes ? (
-                <div className="space-y-2 pr-4">
-                  <p className="text-sm whitespace-pre-wrap leading-relaxed">{summary.organized_notes}</p>
-                  <p className="text-xs text-muted-foreground pt-2 border-t">
-                    마지막 업데이트: {new Date(summary.last_updated).toLocaleTimeString()} |
-                    로그 개수: {summary.logs_count}개 | 5분마다 자동 업데이트
+            <div className="h-full min-h-[200px] max-h-[400px] border rounded-lg overflow-y-auto">
+              <div className="p-3">
+                {(summaryLoading || isManualSummaryLoading) ? (
+                  <div className="text-center py-8">
+                    <div className="flex items-center justify-center gap-2 mb-4">
+                      <RefreshCw className="h-5 w-5 animate-spin text-primary" />
+                      <span className="text-sm font-medium text-primary">미팅 요약 생성 중</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      잠시만 기다려주세요. AI가 미팅 내용을 분석하고 있습니다.
+                    </div>
+                  </div>
+                ) : summary?.organized_notes ? (
+                  <div className="space-y-2">
+                    {/* Show custom message for initial logs waiting period */}
+                    {summary.organized_notes.includes('충분한 미팅 로그를 쌓기 위해') ? (
+                      <div className="text-center py-8">
+                        <div className="text-sm text-muted-foreground mb-4">
+                          {summary.organized_notes}
+                        </div>
+                        <div className="text-lg font-mono text-primary">
+                          ⏱️ {Math.floor(nextAnalysisCountdown / 60)}분 {nextAnalysisCountdown % 60}초 남음
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-2">
+                          또는 수동 새로고침 버튼을 누르세요
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="text-sm whitespace-pre-wrap leading-relaxed break-words overflow-wrap-break-word">
+                          {summary.organized_notes}
+                        </div>
+                        <div className="text-xs text-muted-foreground pt-2 border-t sticky bottom-0 bg-background">
+                          마지막 업데이트: {new Date(summary.last_updated).toLocaleTimeString()} |
+                          로그 개수: {summary.logs_count}개 | 5분마다 자동 업데이트
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground text-center py-4">
+                    미팅 로그를 추가하면 요약이 자동으로 생성됩니다
                   </p>
-                </div>
-              ) : (
-                <p className="text-muted-foreground text-center py-4">
-                  미팅 로그를 추가하면 요약이 자동으로 생성됩니다...
-                </p>
-              )}
-            </ScrollArea>
+                )}
+              </div>
+            </div>
           </CardContent>
         </Card>
       </div>

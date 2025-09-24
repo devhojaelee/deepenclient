@@ -2,8 +2,9 @@ langchain
 langgraph
 langchain-openai
 langchain-ollama
+langsmith
 tavily-python
-duckduckgo-search
+ddgs
 python-dotenv
 psycopg2-binary
 bcrypt

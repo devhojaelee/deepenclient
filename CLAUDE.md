@@ -4,18 +4,36 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-DeepenClient is a real-time AI Pre-Sales Engineering agent that analyzes meeting notes incrementally to generate Technical Qualification Briefings. The system empowers non-expert salespeople by providing continuously updated analysis and strategic questions during B2B sales meetings.
+DeepenClient is a comprehensive AI Pre-Sales Engineering agent system with a 3-phase workflow:
+
+- **Phase 1 (Pre-meeting)**: Multi-agent prospect research system that collects industry and business intelligence using DuckDuckGo API
+- **Phase 2 (During meeting)**: Real-time meeting analysis with Phase 1 context integration for enhanced insights
+- **Phase 3 (Post-meeting)**: Report generation and export capabilities
+
+The system empowers non-expert salespeople by providing continuously updated analysis and strategic questions during B2B sales meetings, enhanced with comprehensive pre-meeting research context.
 
 ## Architecture
 
-### Core Agent System
-The DeepenClient Agent implements a 3-step asynchronous workflow using LangGraph StateGraph:
+### Multi-Agent Architecture
 
-1. **Note Accumulation** (`deepenclient_agent.py:268-287`): Real-time reception of meeting logs from sales representatives
-2. **Log Organization** (`deepenclient_agent.py:118-168`): Periodic LLM-powered organization of raw meeting logs every 30 seconds
-3. **Technical Analysis** (`deepenclient_agent.py:171-240`): Generation of technical qualification briefing after organization
+The system is organized into specialized agent modules under `agents/`:
 
-The system uses a global state management pattern with asynchronous processing cycles.
+**Phase 1 - Prospect Research** (`agents/prospect_research.py`):
+- **DataCollector**: DuckDuckGo web search for company intelligence
+- **IndustryAnalyst**: Industry analysis and keyword extraction
+- **BusinessAnalyst**: Business model and competitor analysis
+- **Evaluator**: Data completeness assessment
+- **ProspectResearchOrchestrator**: Coordinates the 4-agent workflow using LangGraph
+
+**Phase 2 - Meeting Intelligence** (`agents/meeting_intelligence.py`):
+- Real-time meeting log processing with Phase 1 context integration
+- 3-step workflow: process logs → organize notes → generate strategic questions
+- Enhanced analysis using prospect research data for context-aware insights
+
+**Shared Infrastructure**:
+- `utils/web_research.py`: DuckDuckGo API integration with rate limiting
+- `utils/llm_utils.py`: Common LLM interaction patterns and JSON parsing utilities
+- `config.py`: Centralized configuration management for all agents
 
 ### LLM Integration
 - **Text LLM**: GPT-5 at temperature=0 for meeting log organization
@@ -24,10 +42,13 @@ The system uses a global state management pattern with asynchronous processing c
 - **Robust JSON Parsing**: Multiple fallback strategies for different LLM response formats
 
 ### State Management
-The `GraphState` TypedDict (`deepenclient_agent.py:73-78`) defines the core state structure:
+Enhanced `GraphState` TypedDict (`agents/meeting_intelligence.py`) includes:
 - `raw_meeting_logs`: List of raw meeting entries from salesperson
 - `organized_notes`: LLM-organized summary of meeting progress
 - `analysis_json`: Structured technical qualification briefing
+- `company_name`: Company being analyzed (Phase 1 integration)
+- `phase1_context`: Phase 1 research data for contextual analysis
+- `enhanced_analysis`: Analysis results enhanced with prospect research
 
 ## Commands
 
@@ -37,7 +58,7 @@ The `GraphState` TypedDict (`deepenclient_agent.py:73-78`) defines the core stat
 pip install -r requirements.txt
 
 # Or individual packages:
-pip install langgraph langchain langchain-openai python-dotenv pyboxen
+pip install langgraph langchain langchain-openai python-dotenv pyboxen duckduckgo-search
 
 # Install web dependencies (in /web directory)
 cd web
@@ -52,14 +73,22 @@ OPENAI_API_KEY=your_openai_api_key_here
 
 #### Terminal/CLI Version
 ```bash
-# Run the interactive DeepenClient Agent
-python deepenclient_agent.py
+# Run Phase 2 meeting intelligence (with Phase 1 integration)
+python agents/meeting_intelligence.py
 
 # The system provides these commands during operation:
 # • Enter meeting logs line by line (real-time processing)
+# • 'company <name>' - set company context (loads Phase 1 research)
 # • 'process' - trigger immediate analysis
 # • 'status' - view current system state
 # • 'quit' - exit with final processing
+
+# Run Phase 1 prospect research independently
+python agents/prospect_research.py
+
+# Test utilities independently
+python utils/web_research.py
+python config.py
 ```
 
 #### Web Version
@@ -96,29 +125,57 @@ python -c "from database.models import init_database; init_database()"
 # Check environment setup
 python -c "import os; print('✅ OpenAI API Key:', bool(os.getenv('OPENAI_API_KEY')))"
 
-# Check web setup
+# Check web setup and linting
 cd web && npm run format:check
+cd web && npm run lint
+
+# Test Phase 1 API endpoints
+curl -X POST "http://localhost:8000/api/phase1/research" -H "Content-Type: application/json" -d '{"company_name": "삼성전자"}'
+curl -X GET "http://localhost:8000/api/phase1/companies"
+curl -X GET "http://localhost:8000/api/phase1/status/삼성전자"
+
+# Test Phase 2 API endpoints
+curl -X POST "http://localhost:8000/api/meeting-logs" -H "Content-Type: application/json" -d '{"content": "test log"}'
+curl -X GET "http://localhost:8000/api/captured-context" | jq '.'
+
+# Test integrated workflow
+curl -X POST "http://localhost:8000/api/phase1/set-context" -H "Content-Type: application/json" -d '{"company_name": "삼성전자"}'
 ```
 
 ## Key Components
 
-### Asynchronous Workflow Engine
-The system implements a sophisticated 3-step workflow with timing controls:
+### Phase 1: Multi-Agent Prospect Research
+The prospect research system (`agents/prospect_research.py`) implements a sophisticated 4-agent workflow:
 
-**Step 1 - Real-time Log Reception**:
-- Immediate capture of meeting logs via `add_meeting_log()` function
-- Global state updates without processing delays
-- Thread-safe log accumulation
+**Data Collection Pipeline**:
+- **DataCollector**: Performs DuckDuckGo searches across multiple categories (industry, business model, competitors, revenue)
+- **Rate Limiting**: Built-in delays and retry mechanisms for API stability
+- **Text Extraction**: Converts search results into structured text summaries
 
-**Step 2 - Periodic Organization** (Every 30 seconds):
-- LLM-powered log organization using `organize_meeting_logs_node()`
-- Chronological structuring with duplicate removal
-- Coherent summary generation preserving technical details
+**Analysis Pipeline**:
+- **IndustryAnalyst**: Extracts industry keywords, explanations, and comprehensive overviews
+- **BusinessAnalyst**: Analyzes business models, revenue streams, and competitor landscapes
+- **Evaluator**: Assesses data completeness with scoring (0.0-1.0) and identifies missing areas
 
-**Step 3 - Technical Analysis** (After organization):
-- Structured JSON output generation via `analysis_node()`
-- Integration of previous analysis for incremental updates
-- Multi-layered qualification questions (Level 1, 2, 3)
+**LangGraph Orchestration**:
+- Parallel execution of data collection → concurrent analysis by IndustryAnalyst and BusinessAnalyst → evaluation → synthesis
+- State management through `ProspectResearchState` dataclass
+- Error resilience with fallback structures for each agent
+
+### Phase 2: Enhanced Meeting Intelligence
+The meeting analysis system (`agents/meeting_intelligence.py`) integrates Phase 1 context:
+
+**Context Integration**:
+- Automatic loading of Phase 1 research data when company context is set
+- Enhanced meeting log processing with prospect research context
+- Contextual question generation leveraging industry and business intelligence
+
+**Real-time Processing Workflow**:
+- **Step 1**: Process meeting logs with Phase 1 context enhancement
+- **Step 2**: Organize notes with research context integration (every 30 seconds)
+- **Step 3**: Generate strategic questions informed by prospect research
+
+**State Management**: Global state pattern with Phase 1 context fields for seamless integration
 
 ### LangGraph StateGraph Implementation
 The processing workflow (`deepenclient_agent.py:242-262`) uses LangGraph for:
@@ -137,9 +194,15 @@ The core prompt template (`deepenclient_agent.py:29-71`) generates structured br
 
 **Strategic Question Generation**:
 - Level 1: Surface-level business questions
-- Level 2: Technical depth questions  
+- Level 2: Technical depth questions
 - Level 3: Strategic implementation questions
 - Intent-driven question design for sales conversations
+
+**Captured Context Feature** (`deepenclient_agent.py:715-820`):
+- Technical keyword extraction with definitions and context
+- Current technical environment assessment
+- Sales understanding notes for non-technical team members
+- Robust JSON parsing with multiple fallback strategies for LLM responses
 
 ### Interactive Chat Interface
 The chat system (`deepenclient_agent.py:353-464`) provides:
@@ -153,10 +216,15 @@ The chat system (`deepenclient_agent.py:353-464`) provides:
 
 ### Error Resilience
 Comprehensive error handling throughout the system:
-- **JSON Parsing Fallbacks**: Multiple strategies for LLM response parsing including markdown code block extraction and regex-based JSON extraction
+- **JSON Parsing Fallbacks**: 4-tier extraction strategy for LLM responses:
+  1. Direct JSON parsing
+  2. Markdown code block extraction
+  3. Largest JSON object pattern matching
+  4. Simple JSON pattern fallback
 - **LLM Call Protection**: Try-catch blocks around all LLM interactions with fallback structures
 - **State Preservation**: Original state returned on processing failures
 - **Graceful Degradation**: Empty structures provided when analysis fails
+- **Enhanced Debugging**: Comprehensive logging for troubleshooting JSON parsing issues
 
 ### Threading and Concurrency
 - **Background Timers**: Non-blocking periodic processing using `threading.Timer`
@@ -194,10 +262,13 @@ User-specific company research data with context manager patterns:
 ## File Structure
 
 ### Core System Files
-- `deepenclient_agent.py` - Main DeepenClient Agent with 3-step workflow implementation
-- `api_server.py` - FastAPI web server providing REST endpoints for web frontend
-- `deepenclient_agent_gemini.py` - Alternative implementation using Gemini model
-- `database/models.py` - SQLite schema and context manager-based database operations
+- `agents/prospect_research.py` - Phase 1 multi-agent prospect research system
+- `agents/meeting_intelligence.py` - Phase 2 meeting analysis with Phase 1 integration (refactored from deepenclient_agent.py)
+- `utils/web_research.py` - DuckDuckGo API integration module
+- `utils/llm_utils.py` - Common LLM interaction utilities
+- `config.py` - Centralized configuration management
+- `api_server.py` - FastAPI web server with Phase 1 and Phase 2 endpoints
+- `database/models.py` - SQLite schema for prospect research data storage
 - `start.sh` - Startup script to launch both API server and web frontend
 
 ### Web Application (`/web` directory)
@@ -215,8 +286,9 @@ User-specific company research data with context manager patterns:
   - `index.css` - Global styles with Pretendard font
 
 ### Configuration Files
-- `requirements.txt` - Python dependencies (10 packages including LangChain/LangGraph)
-- `plan.md` - Korean development plan outlining 3-phase service development
+- `requirements.txt` - Python dependencies including LangChain/LangGraph, DuckDuckGo-search
+- `plan.md` - Korean development plan outlining 3-phase service development (updated with Phase 1 implementation)
+- `docs/phase1_dev.md` - Detailed Phase 1 development documentation and architecture
 - `workflow.md` - Detailed technical analysis of multi-agent workflow (legacy documentation)
 - `venv/` - Python virtual environment (if created locally)
 
@@ -246,9 +318,9 @@ The system balances immediate responsiveness with processing efficiency:
 ## Future Development Notes
 
 ### Phase-based Development Plan (from plan.md)
-- **Phase 1** (Pre-meeting): Company research and industry analysis - NOT CURRENTLY IMPLEMENTED
-- **Phase 2** (During meeting): Real-time meeting analysis - CURRENT IMPLEMENTATION
-- **Phase 3** (Post-meeting): Report generation and export - PARTIALLY IMPLEMENTED
+- **Phase 1** (Pre-meeting): Multi-agent company research and industry analysis - **FULLY IMPLEMENTED**
+- **Phase 2** (During meeting): Real-time meeting analysis with Phase 1 integration - **FULLY IMPLEMENTED**
+- **Phase 3** (Post-meeting): Report generation and export - **PARTIALLY IMPLEMENTED**
 
 ### Potential Improvements
 - **Multi-language Support**: Korean output preferences mentioned in legacy code
@@ -279,21 +351,36 @@ The system balances immediate responsiveness with processing efficiency:
 
 ### Integration Points
 The web interface integrates with the terminal agent via FastAPI server:
-- **REST API Communication**: HTTP endpoints for meeting logs, summaries, and questions
+- **REST API Communication**: HTTP endpoints for meeting logs, summaries, questions, and captured context
 - **Session Management**: UUID-based session tracking with thread-safe state management
 - **Real-time Updates**: Frontend polls API every 5 minutes for auto-analysis
 - **CORS Enabled**: Cross-origin requests allowed from React development server
 - **State Synchronization**: Shared DeepenClient Agent instance between web and terminal
+- **Enhanced Timeouts**: API client uses differentiated timeouts (2 minutes for captured context, 10 minutes for AI processing)
 
 ### API Endpoints (api_server.py)
+
+**Phase 1 - Prospect Research Endpoints**:
 ```bash
-GET  /                    # API health check and session info
-POST /api/meeting-logs    # Add meeting log entries
-GET  /api/meeting-logs    # Retrieve all meeting logs for session
-GET  /api/summary         # Get organized meeting summary
-POST /api/process-summary # Trigger manual analysis processing
-GET  /api/questions       # Generate strategic questions from analysis
+POST /api/phase1/research           # Start company research
+GET  /api/phase1/status/{company}   # Get research status
+GET  /api/phase1/results/{company}  # Get research results
+POST /api/phase1/set-context        # Set company context for meeting
+GET  /api/phase1/companies          # List researched companies
 ```
+
+**Phase 2 - Meeting Intelligence Endpoints**:
+```bash
+GET  /                              # API health check and session info
+POST /api/meeting-logs              # Add meeting log entries
+GET  /api/meeting-logs              # Retrieve all meeting logs for session
+GET  /api/summary                   # Get organized meeting summary
+POST /api/process-summary           # Trigger manual analysis processing
+GET  /api/questions                 # Generate strategic questions from analysis
+GET  /api/captured-context          # Get captured context with technical keywords for sales teams
+```
+
+**Integration Pattern**: Set company context via Phase 1 endpoints, then use Phase 2 endpoints for enhanced meeting analysis with research context.
 
 ### Startup Scripts
 ```bash
