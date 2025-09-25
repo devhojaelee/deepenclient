@@ -1,12 +1,54 @@
-import { Building, MessageSquare, ArrowRight, Zap, Target, Brain, Users } from 'lucide-react';
+import { Building, MessageSquare, ArrowRight, Zap, Target, Brain, Users, LogIn, UserPlus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import AuthService from '@/lib/auth';
 
 export default function LandingPage() {
+  const isAuthenticated = AuthService.isAuthenticated();
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50">
+      {/* Navigation */}
+      <nav className="container mx-auto px-4 py-6">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center">
+              <Building className="h-5 w-5 text-white" />
+            </div>
+            <span className="text-xl font-bold text-gray-900">DeepenClient</span>
+          </div>
+          <div className="flex items-center gap-3">
+            {isAuthenticated ? (
+              <>
+                <Button variant="outline" asChild>
+                  <Link to="/dashboard">Dashboard</Link>
+                </Button>
+                <Button onClick={async () => await AuthService.logout()}>
+                  Logout
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button variant="outline" asChild>
+                  <Link to="/login" className="flex items-center gap-2">
+                    <LogIn className="h-4 w-4" />
+                    Login
+                  </Link>
+                </Button>
+                <Button asChild>
+                  <Link to="/register" className="flex items-center gap-2">
+                    <UserPlus className="h-4 w-4" />
+                    Sign Up
+                  </Link>
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      </nav>
+
       {/* Hero Section */}
       <div className="container mx-auto px-4 py-12 lg:py-20">
         <div className="text-center max-w-4xl mx-auto">
@@ -25,20 +67,41 @@ export default function LandingPage() {
 
           {/* CTA Buttons */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-16">
-            <Button size="lg" asChild className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3">
-              <Link to="/prospect-research" className="flex items-center gap-2">
-                <Building className="h-5 w-5" />
-                회사 조사 시작하기
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
-            <Button size="lg" variant="outline" asChild className="px-8 py-3">
-              <Link to="/meeting-intelligence" className="flex items-center gap-2">
-                <MessageSquare className="h-5 w-5" />
-                미팅 분석 체험하기
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
+            {isAuthenticated ? (
+              <>
+                <Button size="lg" asChild className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3">
+                  <Link to="/dashboard" className="flex items-center gap-2">
+                    <Building className="h-5 w-5" />
+                    Dashboard 로 이동
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+                <Button size="lg" variant="outline" asChild className="px-8 py-3">
+                  <Link to="/clients" className="flex items-center gap-2">
+                    <MessageSquare className="h-5 w-5" />
+                    클라이언트 관리
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button size="lg" asChild className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3">
+                  <Link to="/register" className="flex items-center gap-2">
+                    <UserPlus className="h-5 w-5" />
+                    회원가입하고 시작하기
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+                <Button size="lg" variant="outline" asChild className="px-8 py-3">
+                  <Link to="/login" className="flex items-center gap-2">
+                    <LogIn className="h-5 w-5" />
+                    기존 계정으로 로그인
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              </>
+            )}
           </div>
         </div>
 

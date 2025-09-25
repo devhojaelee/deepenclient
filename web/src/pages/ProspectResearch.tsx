@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Building, Search, MessageSquare, FileText, Zap, Wifi, WifiOff, RefreshCw, Globe, MapPin, Hash, User, Info, Briefcase, TrendingUp, Users, AlertCircle, CheckCircle, Clock, Home } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import Navigation from '../components/Navigation';
+import Breadcrumb from '../components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -394,33 +396,20 @@ export default function ProspectResearch() {
   };
 
   return (
-    <div className="container mx-auto p-4 sm:p-6 min-h-screen flex flex-col">
-      <div className="mb-4 sm:mb-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-foreground">DeepenClient</h1>
-            <p className="text-muted-foreground mt-2 text-sm sm:text-base">Fill your tech gap fast with AI</p>
-            <div className="flex gap-2 mt-3">
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/" className="flex items-center gap-2">
-                  <Home className="h-4 w-4" />
-                  홈
-                </Link>
-              </Button>
-              <Button variant="default" size="sm" asChild>
-                <Link to="/prospect-research" className="flex items-center gap-2">
-                  <Building className="h-4 w-4" />
-                  회사 조사 (Phase 1)
-                </Link>
-              </Button>
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/meeting-intelligence" className="flex items-center gap-2">
-                  <MessageSquare className="h-4 w-4" />
-                  미팅 분석 (Phase 2)
-                </Link>
-              </Button>
+    <div className="min-h-screen bg-gray-50">
+      <Navigation />
+      <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
+        <Breadcrumb items={[{ label: 'Prospect Research', current: true }]} />
+
+        <div className="mb-4 sm:mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-foreground">Prospect Research</h1>
+              <p className="text-muted-foreground mt-2 text-sm sm:text-base">AI-powered company research and intelligence</p>
             </div>
           </div>
+        </div>
+
           <div className="flex items-center gap-2 flex-wrap">
             {isConnected ? (
               <div className="flex items-center gap-2 text-green-600">
@@ -435,9 +424,8 @@ export default function ProspectResearch() {
             )}
           </div>
         </div>
-      </div>
 
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         {/* Left Panel - Company Information Input */}
         <div className="lg:order-1">
           <Card className="h-full flex flex-col">

@@ -1,16 +1,25 @@
 import { useState, useEffect, useRef } from 'react';
-import { Send, MessageSquare, FileText, Zap, Wifi, WifiOff, RefreshCw, Settings, Clock, Search, Building, Home } from 'lucide-react';
+import { Send, MessageSquare, FileText, Zap, Wifi, WifiOff, RefreshCw, Settings, Clock, Search, Building, Home, Users, Calendar, BarChart3, TrendingUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../components/ProtectedRoute';
+import Navigation from '../components/Navigation';
+import Breadcrumb from '../components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Badge } from '@/components/ui/badge';
+import { ClientAPI, MeetingAPI, type Client, type Meeting } from '@/lib/api';
 import { useAPI, useMeetingLogs, useMeetingSummary, useQuestions, useAnalysis, useCapturedContext, processSummary, loadSessionData } from '@/lib/api';
 import toast from 'react-hot-toast';
 
 export default function Dashboard() {
+  const { user } = useAuth();
+  const [clients, setClients] = useState<Client[]>([]);
+  const [recentMeetings, setRecentMeetings] = useState<Meeting[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [currentInput, setCurrentInput] = useState('');
   const [analysisInterval, setAnalysisInterval] = useState(300); // 5 minutes = 300 seconds
   const [nextAnalysisCountdown, setNextAnalysisCountdown] = useState(300);
@@ -32,6 +41,30 @@ export default function Dashboard() {
   const { questions: analysisQuestions, analysis: questionsAnalysis, isLoading: questionsLoading, generateQuestions } = useQuestions();
   const { analysis, refreshAnalysis } = useAnalysis();
   const { capturedContext, isLoading: contextLoading, refreshCapturedContext } = useCapturedContext();
+
+  // Load dashboard data
+  useEffect(() => {
+    const loadDashboardData = async () => {
+      try {
+        setIsLoading(true);
+        const [clientsData, meetingsData] = await Promise.all([
+          ClientAPI.getAll(),
+          MeetingAPI.getRecent(5) // Get 5 most recent meetings
+        ]);
+        setClients(clientsData);
+        setRecentMeetings(meetingsData);
+      } catch (error) {
+        console.error('Failed to load dashboard data:', error);
+        toast.error('Failed to load dashboard data');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    if (user) {
+      loadDashboardData();
+    }
+  }, [user]);
 
   // Auto-scroll to bottom when new messages are added
   useEffect(() => {
@@ -308,52 +341,260 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="container mx-auto p-4 sm:p-6 min-h-screen flex flex-col">
-      <div className="mb-4 sm:mb-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-foreground">DeepenClient</h1>
-            <p className="text-muted-foreground mt-2 text-sm sm:text-base">Fill your tech gap fast with AI</p>
-            <div className="flex gap-2 mt-3">
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/" className="flex items-center gap-2">
-                  <Home className="h-4 w-4" />
-                  홈
-                </Link>
-              </Button>
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/prospect-research" className="flex items-center gap-2">
-                  <Building className="h-4 w-4" />
-                  회사 조사 (Phase 1)
-                </Link>
-              </Button>
-              <Button variant="default" size="sm" asChild>
-                <Link to="/meeting-intelligence" className="flex items-center gap-2">
-                  <MessageSquare className="h-4 w-4" />
-                  미팅 분석 (Phase 2)
-                </Link>
-              </Button>
+    <div className="min-h-screen bg-gray-50">
+      <Navigation />
+      <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
+        <Breadcrumb items={[{ label: 'Dashboard', current: true }]} />
+
+        {/* Header */}
+        <div className="mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-foreground">Dashboard</h1>
+              <p className="text-muted-foreground mt-2 text-sm sm:text-base">
+                Welcome back, {user?.name}. Here's your meeting overview.
+              </p>
             </div>
-          </div>
           <div className="flex items-center gap-2 flex-wrap">
-            {isConnected ? (
-              <div className="flex items-center gap-2 text-green-600">
-                <Wifi className="h-4 w-4" />
-                <span className="text-sm">Connected</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 text-red-600">
-                <WifiOff className="h-4 w-4" />
-                <span className="text-sm">Disconnected</span>
-              </div>
-            )}
-            {sessionId && (
-              <span className="text-xs text-muted-foreground">
-                Session: {sessionId.slice(0, 8)}
-              </span>
-            )}
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/clients" className="flex items-center gap-2">
+                <Building className="h-4 w-4" />
+                Clients
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/prospect-research" className="flex items-center gap-2">
+                <Search className="h-4 w-4" />
+                Prospect Research
+              </Link>
+            </Button>
+            <Button variant="default" size="sm" asChild>
+              <Link to="/meeting-intelligence" className="flex items-center gap-2">
+                <MessageSquare className="h-4 w-4" />
+                Meeting Intelligence
+              </Link>
+            </Button>
           </div>
         </div>
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-muted-foreground">Total Clients</p>
+                <p className="text-2xl font-bold">{clients.length}</p>
+              </div>
+              <Building className="h-8 w-8 text-blue-600" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-muted-foreground">Recent Meetings</p>
+                <p className="text-2xl font-bold">{recentMeetings.length}</p>
+              </div>
+              <Calendar className="h-8 w-8 text-green-600" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-muted-foreground">Active Sessions</p>
+                <p className="text-2xl font-bold">{isConnected ? '1' : '0'}</p>
+              </div>
+              <div className={`h-8 w-8 ${isConnected ? 'text-green-600' : 'text-red-600'}`}>
+                {isConnected ? <Wifi className="h-8 w-8" /> : <WifiOff className="h-8 w-8" />}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-muted-foreground">Meeting Logs</p>
+                <p className="text-2xl font-bold">{meetingLogs.length}</p>
+              </div>
+              <TrendingUp className="h-8 w-8 text-purple-600" />
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Quick Actions */}
+      <div className="mb-6">
+        <h2 className="text-lg font-semibold mb-4">Quick Actions</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <Card className="cursor-pointer hover:shadow-md transition-shadow" asChild>
+            <Link to="/clients">
+              <CardContent className="p-4">
+                <div className="flex items-center gap-3">
+                  <Building className="h-6 w-6 text-blue-600" />
+                  <div>
+                    <h3 className="font-medium">Manage Clients</h3>
+                    <p className="text-sm text-muted-foreground">Add or edit client information</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Link>
+          </Card>
+
+          <Card className="cursor-pointer hover:shadow-md transition-shadow" asChild>
+            <Link to="/prospect-research">
+              <CardContent className="p-4">
+                <div className="flex items-center gap-3">
+                  <Search className="h-6 w-6 text-green-600" />
+                  <div>
+                    <h3 className="font-medium">Research Prospects</h3>
+                    <p className="text-sm text-muted-foreground">AI-powered company research</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Link>
+          </Card>
+
+          <Card className="cursor-pointer hover:shadow-md transition-shadow" asChild>
+            <Link to="/meeting-intelligence">
+              <CardContent className="p-4">
+                <div className="flex items-center gap-3">
+                  <MessageSquare className="h-6 w-6 text-purple-600" />
+                  <div>
+                    <h3 className="font-medium">Meeting Intelligence</h3>
+                    <p className="text-sm text-muted-foreground">Real-time meeting analysis</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Link>
+          </Card>
+        </div>
+      </div>
+
+      {/* Recent Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Recent Clients */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Building className="h-5 w-5" />
+              Recent Clients
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {isLoading ? (
+              <div className="space-y-3">
+                {[...Array(3)].map((_, i) => (
+                  <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-muted animate-pulse">
+                    <div className="flex items-center gap-3">
+                      <div className="h-8 w-8 bg-gray-300 rounded"></div>
+                      <div>
+                        <div className="h-4 w-24 bg-gray-300 rounded mb-1"></div>
+                        <div className="h-3 w-16 bg-gray-300 rounded"></div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : clients.length === 0 ? (
+              <div className="text-center py-8">
+                <Building className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+                <p className="text-muted-foreground mb-4">No clients yet</p>
+                <Button variant="outline" asChild>
+                  <Link to="/clients">Add Your First Client</Link>
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {clients.slice(0, 5).map((client) => (
+                  <div key={client.id} className="flex items-center justify-between p-3 rounded-lg hover:bg-muted/50 transition-colors">
+                    <div className="flex items-center gap-3">
+                      <Building className="h-6 w-6 text-blue-600" />
+                      <div>
+                        <p className="font-medium">{client.name}</p>
+                        {client.industry && (
+                          <p className="text-sm text-muted-foreground">{client.industry}</p>
+                        )}
+                      </div>
+                    </div>
+                    <Badge variant="outline">{client.meeting_count || 0} meetings</Badge>
+                  </div>
+                ))}
+                {clients.length > 5 && (
+                  <Button variant="outline" asChild className="w-full mt-3">
+                    <Link to="/clients">View All Clients</Link>
+                  </Button>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Recent Meetings */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Calendar className="h-5 w-5" />
+              Recent Meetings
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {isLoading ? (
+              <div className="space-y-3">
+                {[...Array(3)].map((_, i) => (
+                  <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-muted animate-pulse">
+                    <div className="flex items-center gap-3">
+                      <div className="h-8 w-8 bg-gray-300 rounded"></div>
+                      <div>
+                        <div className="h-4 w-32 bg-gray-300 rounded mb-1"></div>
+                        <div className="h-3 w-20 bg-gray-300 rounded"></div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : recentMeetings.length === 0 ? (
+              <div className="text-center py-8">
+                <Calendar className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+                <p className="text-muted-foreground mb-4">No meetings yet</p>
+                <Button variant="outline" asChild>
+                  <Link to="/clients">Schedule Your First Meeting</Link>
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {recentMeetings.map((meeting) => (
+                  <div key={meeting.id} className="flex items-center justify-between p-3 rounded-lg hover:bg-muted/50 transition-colors">
+                    <div className="flex items-center gap-3">
+                      <MessageSquare className="h-6 w-6 text-green-600" />
+                      <div>
+                        <p className="font-medium">{meeting.title}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {meeting.meeting_date
+                            ? new Date(meeting.meeting_date).toLocaleDateString()
+                            : new Date(meeting.created_at).toLocaleDateString()
+                          }
+                        </p>
+                      </div>
+                    </div>
+                    <Badge variant="outline">{meeting.meeting_data_count || 0} entries</Badge>
+                  </div>
+                ))}
+                <Button variant="outline" asChild className="w-full mt-3">
+                  <Link to="/clients">View All Meetings</Link>
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
       
       <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 max-h-[calc(100vh-200px)]">
@@ -754,6 +995,7 @@ export default function Dashboard() {
             </div>
           </CardContent>
         </Card>
+      </div>
       </div>
     </div>
   );

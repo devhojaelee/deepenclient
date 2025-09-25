@@ -9,3 +9,8 @@ python-dotenv
 psycopg2-binary
 bcrypt
 urllib3<2.0
+python-jose[cryptography]
+passlib[bcrypt]
+fastapi
+uvicorn[standard]
+duckduckgo-search
