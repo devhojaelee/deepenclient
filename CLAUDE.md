@@ -177,40 +177,25 @@ The meeting analysis system (`agents/meeting_intelligence.py`) integrates Phase 
 
 **State Management**: Global state pattern with Phase 1 context fields for seamless integration
 
-### LangGraph StateGraph Implementation
-The processing workflow (`deepenclient_agent.py:242-262`) uses LangGraph for:
-- **Sequential Node Execution**: organize → analyze → END
-- **State Persistence**: Maintained across processing cycles
-- **Error Recovery**: Graceful fallback handling
-- **Compiled Graph**: Single-instance processing pipeline
+### Database Architecture
+The system uses SQLite with four main entity models (`database/models.py`):
 
-### Technical Qualification Analysis Engine
-The core prompt template (`deepenclient_agent.py:29-71`) generates structured briefings with:
+**Core Entities**:
+- **User**: Authentication and user management with bcrypt password hashing
+- **Client**: Customer company management with industry/location metadata
+- **Meeting**: Meeting scheduling and status tracking linked to clients
+- **MeetingData**: Meeting session data including logs, summaries, and analysis results
 
-**Business Goal Analysis**:
-- Core business objectives identification
-- AS-IS technical situation hypotheses
-- Technical challenge categorization
+**Key Relationships**:
+- Users → Clients (1:many)
+- Clients → Meetings (1:many)
+- Meetings → MeetingData (1:1)
 
-**Strategic Question Generation**:
-- Level 1: Surface-level business questions
-- Level 2: Technical depth questions
-- Level 3: Strategic implementation questions
-- Intent-driven question design for sales conversations
-
-**Captured Context Feature** (`deepenclient_agent.py:715-820`):
-- Technical keyword extraction with definitions and context
-- Current technical environment assessment
-- Sales understanding notes for non-technical team members
-- Robust JSON parsing with multiple fallback strategies for LLM responses
-
-### Interactive Chat Interface
-The chat system (`deepenclient_agent.py:353-464`) provides:
-- **Real-time Input**: Line-by-line meeting log entry
-- **Background Processing**: Timer-driven analysis every 30 seconds
-- **Manual Triggers**: On-demand processing commands
-- **Status Monitoring**: Current state and processing timeline
-- **Session Management**: Graceful exit with final analysis
+**Advanced Features**:
+- Meeting count aggregation for clients
+- Meeting data count for dashboard metrics
+- JSON storage for flexible analysis data
+- Recent meetings query with limit support
 
 ## Development Patterns
 
@@ -281,14 +266,25 @@ User-specific company research data with context manager patterns:
 - `src/` - React application source code
   - `main.tsx` - Application entry point
   - `App.tsx` - Root component with routing
-  - `pages/Dashboard.tsx` - Main dashboard component
+  - `pages/` - Page components
+    - `Dashboard.tsx` - Main dashboard with client/meeting overview
+    - `ClientsPage.tsx` - Client management interface
+    - `ClientMeetingsPage.tsx` - Meeting list for specific client
+    - `MeetingDetailsPage.tsx` - Individual meeting analysis view
+    - `MeetingIntelligencePage.tsx` - Real-time meeting analysis interface
+    - `ProspectResearch.tsx` - Phase 1 research interface
+    - `LoginPage.tsx`, `RegisterPage.tsx` - Authentication pages
+    - `LandingPage.tsx` - Marketing landing page
   - `lib/utils.ts` - Utility functions (cn helper)
+  - `lib/api.ts` - API client with authentication and error handling
   - `index.css` - Global styles with Pretendard font
 
 ### Configuration Files
 - `requirements.txt` - Python dependencies including LangChain/LangGraph, DuckDuckGo-search
 - `plan.md` - Korean development plan outlining 3-phase service development (updated with Phase 1 implementation)
 - `docs/phase1_dev.md` - Detailed Phase 1 development documentation and architecture
+- `docs/competitor.md` - Comprehensive competitive analysis and UX improvement roadmap
+- `docs/uiux.md` - UI/UX improvement guidelines and specifications
 - `workflow.md` - Detailed technical analysis of multi-agent workflow (legacy documentation)
 - `venv/` - Python virtual environment (if created locally)
 
@@ -380,6 +376,36 @@ GET  /api/questions                 # Generate strategic questions from analysis
 GET  /api/captured-context          # Get captured context with technical keywords for sales teams
 ```
 
+**User Management & Client Endpoints**:
+```bash
+POST /api/auth/register             # User registration
+POST /api/auth/login                # User authentication
+POST /api/auth/logout               # User logout
+GET  /api/clients                   # Get all clients with meeting count
+POST /api/clients                   # Create new client
+POST /api/clients/with-research     # Create client with AI prospect research
+GET  /api/clients/{id}              # Get specific client
+PUT  /api/clients/{id}              # Update client
+DELETE /api/clients/{id}            # Delete client
+```
+
+**Meeting Management Endpoints**:
+```bash
+GET  /api/meetings/recent           # Get recent meetings across all clients
+GET  /api/meetings/{id}             # Get specific meeting
+PUT  /api/meetings/{id}             # Update meeting
+DELETE /api/meetings/{id}           # Delete meeting
+GET  /api/clients/{id}/meetings     # Get meetings for specific client
+POST /api/clients/{id}/meetings     # Create new meeting for client
+GET  /api/meetings/{id}/data        # Get complete meeting session data
+POST /api/meetings/{id}/logs        # Add meeting log entry
+GET  /api/meetings/{id}/logs        # Get meeting logs
+GET  /api/meetings/{id}/summary     # Get meeting summary
+GET  /api/meetings/{id}/questions   # Get strategic questions
+GET  /api/meetings/{id}/context     # Get captured context
+POST /api/meetings/{id}/process-with-ai # Process meeting with AI analysis
+```
+
 **Integration Pattern**: Set company context via Phase 1 endpoints, then use Phase 2 endpoints for enhanced meeting analysis with research context.
 
 ### Startup Scripts
@@ -392,3 +418,75 @@ chmod +x start.sh
 # Starts: API server (port 8000) + Web frontend (port 3000)
 # Handles: Environment validation, process management, graceful shutdown
 ```
+
+## Authentication and Security
+
+### User Authentication System
+The system implements JWT-based authentication with the following features:
+- **Password Security**: bcrypt hashing with salt rounds
+- **Session Management**: JWT tokens with configurable expiration
+- **Protected Routes**: API endpoints require valid authentication headers
+- **CORS Configuration**: Properly configured for React development server
+
+### API Security Patterns
+```bash
+# Authentication headers required for protected endpoints
+Authorization: Bearer <jwt_token>
+
+# Authentication flow:
+POST /api/auth/login → Returns JWT token
+Use token in Authorization header for subsequent API calls
+POST /api/auth/logout → Invalidates token
+```
+
+## Testing and Quality Assurance
+
+### No Formal Test Suite
+Currently, the project does not have a formal testing framework but includes manual testing capabilities:
+
+### Manual Testing Commands
+```bash
+# Test API connectivity
+curl -X GET "http://localhost:8000/"
+
+# Test Phase 1 research
+curl -X POST "http://localhost:8000/api/phase1/research" \
+  -H "Content-Type: application/json" \
+  -d '{"company_name": "삼성전자"}'
+
+# Test authentication flow
+curl -X POST "http://localhost:8000/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "test@example.com", "password": "password"}'
+
+# Test meeting intelligence
+curl -X POST "http://localhost:8000/api/meeting-logs" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <token>" \
+  -d '{"content": "test meeting log"}'
+```
+
+### Database Testing
+```bash
+# Test database initialization
+python -c "from database.models import init_database; init_database(); print('✅ Database OK')"
+
+# Test database connections
+python -c "from database.models import User; print('✅ User model OK')"
+```
+
+## Competitive Intelligence
+
+### Market Positioning
+The system is designed to compete with meeting intelligence tools like:
+- **Otter.ai**: Real-time transcription and collaboration
+- **Gong.io**: B2B sales analytics and coaching
+- **Fireflies.ai**: Automated meeting analysis and CRM integration
+- **Chorus.ai**: Conversation intelligence and sentiment analysis
+
+### Differentiation Strategy
+Key competitive advantages documented in `docs/competitor.md`:
+- **Korean B2B Market Focus**: Specialized for Korean business culture
+- **3-Phase Workflow**: Pre-meeting research integration with real-time analysis
+- **AI-Powered Prospect Research**: Automated company intelligence gathering
+- **Sales Engineering Focus**: Technical qualification and strategic questioning

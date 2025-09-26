@@ -188,6 +188,7 @@ class ClientResponse(BaseModel):
     website: Optional[str] = None
     location: Optional[str] = None
     description: Optional[str] = None
+    meeting_count: Optional[int] = 0
     created_at: str
     updated_at: str
 
@@ -212,6 +213,7 @@ class MeetingResponse(BaseModel):
     status: str = "scheduled"
     description: Optional[str] = None
     client_name: Optional[str] = None
+    meeting_data_count: Optional[int] = 0
     created_at: str
     updated_at: str
 
@@ -1248,6 +1250,7 @@ async def get_clients(current_user: Dict = Depends(get_current_user)):
                 website=client.get("website"),
                 location=client.get("location"),
                 description=client.get("description"),
+                meeting_count=client.get("meeting_count", 0),
                 created_at=client["created_at"],
                 updated_at=client["updated_at"]
             ) for client in clients
@@ -1648,6 +1651,40 @@ async def create_meeting(
         )
 
 
+@app.get("/api/meetings/recent", response_model=List[MeetingResponse])
+async def get_recent_meetings(limit: int = 5, current_user: Dict = Depends(get_current_user)):
+    """Get recent meetings across all clients for the user"""
+    print(f"📅 [API] GET /api/meetings/recent?limit={limit} - 최근 미팅 목록 조회")
+
+    try:
+        # Get recent meetings for the user
+        recent_meetings = Meeting.get_recent_meetings(current_user["id"], limit)
+
+        return [
+            MeetingResponse(
+                id=meeting["id"],
+                client_id=meeting["client_id"],
+                user_id=meeting["user_id"],
+                title=meeting["title"],
+                meeting_date=meeting.get("meeting_date"),
+                status=meeting["status"],
+                description=meeting.get("description"),
+                client_name=meeting.get("client_name"),
+                meeting_data_count=meeting.get("meeting_data_count", 0),
+                created_at=meeting["created_at"],
+                updated_at=meeting["updated_at"]
+            )
+            for meeting in recent_meetings
+        ]
+
+    except Exception as e:
+        print(f"❌ Get recent meetings error: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get recent meetings"
+        )
+
+
 @app.get("/api/meetings/{meeting_id}", response_model=MeetingResponse)
 async def get_meeting(meeting_id: int, current_user: Dict = Depends(get_current_user)):
     """Get specific meeting"""
@@ -1670,6 +1707,7 @@ async def get_meeting(meeting_id: int, current_user: Dict = Depends(get_current_
             status=meeting["status"],
             description=meeting.get("description"),
             client_name=meeting.get("client_name"),
+            meeting_data_count=meeting.get("meeting_data_count", 0),
             created_at=meeting["created_at"],
             updated_at=meeting["updated_at"]
         )

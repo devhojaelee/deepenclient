@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Building, Search, MessageSquare, FileText, Zap, Wifi, WifiOff, RefreshCw, Globe, MapPin, Hash, User, Info, Briefcase, TrendingUp, Users, AlertCircle, CheckCircle, Clock, Home } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import Navigation from '../components/Navigation';
 import Breadcrumb from '../components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -397,7 +396,6 @@ export default function ProspectResearch() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navigation />
       <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
         <Breadcrumb items={[{ label: 'Prospect Research', current: true }]} />
 
@@ -408,8 +406,6 @@ export default function ProspectResearch() {
               <p className="text-muted-foreground mt-2 text-sm sm:text-base">AI-powered company research and intelligence</p>
             </div>
           </div>
-        </div>
-
           <div className="flex items-center gap-2 flex-wrap">
             {isConnected ? (
               <div className="flex items-center gap-2 text-green-600">
@@ -426,9 +422,9 @@ export default function ProspectResearch() {
         </div>
 
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        {/* Left Panel - Company Information Input */}
-        <div className="lg:order-1">
-          <Card className="h-full flex flex-col">
+          {/* Left Panel - Company Information Input */}
+          <div className="lg:order-1">
+            <Card className="h-full flex flex-col">
             <CardHeader className="pb-4 flex-shrink-0">
               <CardTitle className="flex items-center gap-2">
                 <Building className="h-5 w-5" />
@@ -730,6 +726,7 @@ export default function ProspectResearch() {
               </ScrollArea>
             </CardContent>
           </Card>
+        </div>
         </div>
       </div>
     </div>

@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../components/ProtectedRoute';
-import Navigation from '../components/Navigation';
 import Breadcrumb from '../components/Breadcrumb';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -101,7 +100,6 @@ export default function ClientsPage() {
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50">
-        <Navigation />
         <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
           <Breadcrumb items={[{ label: 'Clients', current: true }]} />
           <div className="mb-8">
@@ -145,7 +143,6 @@ export default function ClientsPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navigation />
       <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
         <Breadcrumb items={[{ label: 'Clients', current: true }]} />
         <div className="mb-8">
@@ -280,37 +277,42 @@ export default function ClientsPage() {
             {clients.map((client) => (
               <div key={client.id} className="bg-white rounded-lg shadow hover:shadow-md transition-shadow">
                 <div className="p-6">
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-center">
-                      <Building2 className="h-8 w-8 text-indigo-600 mr-3" />
-                      <div>
-                        <h3 className="text-lg font-semibold text-gray-900">{client.name}</h3>
-                        {client.industry && (
-                          <p className="text-sm text-gray-600">{client.industry}</p>
-                        )}
-                      </div>
+                  {/* Header with company icon and name */}
+                  <div className="flex items-center mb-4">
+                    <div className="w-12 h-12 bg-indigo-100 rounded-lg flex items-center justify-center mr-4">
+                      <Building2 className="h-6 w-6 text-indigo-600" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-lg font-semibold text-gray-900 truncate">{client.name}</h3>
+                      {client.industry && (
+                        <p className="text-sm text-gray-600 truncate">{client.industry}</p>
+                      )}
                     </div>
                   </div>
 
+                  {/* Description */}
                   {client.description && (
-                    <p className="text-gray-600 text-sm mb-4 line-clamp-2">
+                    <p className="text-gray-600 text-sm mb-4 line-clamp-3">
                       {client.description}
                     </p>
                   )}
 
+                  {/* Creation date */}
                   <div className="flex items-center text-sm text-gray-500 mb-4">
-                    <Calendar className="h-4 w-4 mr-1" />
+                    <Calendar className="h-4 w-4 mr-2" />
                     Created {new Date(client.created_at).toLocaleDateString()}
                   </div>
 
-                  <div className="flex items-center justify-between">
+                  {/* Footer with meetings count and actions */}
+                  <div className="flex items-center justify-between pt-4 border-t border-gray-100">
                     <div className="flex items-center text-sm text-gray-500">
-                      <Users className="h-4 w-4 mr-1" />
-                      {client.meeting_count || 0} meetings
+                      <Users className="h-4 w-4 mr-2" />
+                      <span className="font-medium">{client.meeting_count || 0}</span>
+                      <span className="ml-1">meetings</span>
                     </div>
                     <div className="flex gap-2">
                       <Link to={`/clients/${client.id}/meetings`}>
-                        <Button variant="outline" size="sm">
+                        <Button variant="outline" size="sm" className="text-xs">
                           View Meetings
                         </Button>
                       </Link>
@@ -318,7 +320,7 @@ export default function ClientsPage() {
                         variant="outline"
                         size="sm"
                         onClick={() => handleDeleteClient(client.id, client.name)}
-                        className="text-red-600 hover:text-red-700"
+                        className="text-red-600 hover:text-red-700 hover:bg-red-50 text-xs"
                       >
                         Delete
                       </Button>

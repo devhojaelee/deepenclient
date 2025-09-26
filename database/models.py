@@ -125,13 +125,19 @@ class Client:
 
     @staticmethod
     def get_clients_by_user(user_id: int) -> List[Dict]:
-        """Get all clients for a specific user"""
+        """Get all clients for a specific user with meeting count"""
         with db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT * FROM clients
-                WHERE user_id = ?
-                ORDER BY updated_at DESC
+                SELECT c.*, COALESCE(meeting_count.count, 0) as meeting_count
+                FROM clients c
+                LEFT JOIN (
+                    SELECT client_id, COUNT(*) as count
+                    FROM meetings
+                    GROUP BY client_id
+                ) meeting_count ON c.id = meeting_count.client_id
+                WHERE c.user_id = ?
+                ORDER BY c.updated_at DESC
             """, (user_id,))
             return [dict(row) for row in cursor.fetchall()]
 
@@ -244,6 +250,27 @@ class Meeting:
                 WHERE m.user_id = ?
                 ORDER BY m.meeting_date DESC, m.created_at DESC
             """, (user_id,))
+            return [dict(row) for row in cursor.fetchall()]
+
+    @staticmethod
+    def get_recent_meetings(user_id: int, limit: int = 5) -> List[Dict]:
+        """Get recent meetings for a user with meeting data count"""
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT m.*, c.name as client_name,
+                       COALESCE(md_count.log_count, 0) as meeting_data_count
+                FROM meetings m
+                JOIN clients c ON m.client_id = c.id
+                LEFT JOIN (
+                    SELECT meeting_id,
+                           JSON_ARRAY_LENGTH(COALESCE(meeting_logs, '[]')) as log_count
+                    FROM meeting_data
+                ) md_count ON m.id = md_count.meeting_id
+                WHERE m.user_id = ?
+                ORDER BY m.meeting_date DESC, m.created_at DESC
+                LIMIT ?
+            """, (user_id, limit))
             return [dict(row) for row in cursor.fetchall()]
 
     @staticmethod
