@@ -1,0 +1,246 @@
+{
+  "project": "DeepenClient - Selective AI Analysis & Personalized Intelligence",
+  "description": "세일즈 맞춤형 AI 분석 결과 선별 저장 및 개인화 시스템 구현",
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "type": "parent",
+      "title": "Meeting Intelligence 선별적 저장 시스템",
+      "description": "AI 분석 결과에서 세일즈가 필요한 항목만 선택하여 저장하는 시스템 구현",
+      "priority": "high",
+      "estimation": "8 points",
+      "components": ["frontend", "backend", "database"],
+      "subtasks": [
+        {
+          "id": "TASK-001-A",
+          "title": "Technical Keywords 선별 UI 구현",
+          "description": "Captured Context의 technical keywords에 Keep/Remove 버튼 추가",
+          "files": [
+            "web/src/pages/MeetingIntelligencePage.tsx",
+            "web/src/components/SelectableKeywords.tsx"
+          ],
+          "checklist": [
+            "Technical keywords 항목별 Keep/Remove 토글 버튼 추가",
+            "선택된 키워드들의 상태 관리 구현",
+            "시각적 피드백 (선택됨/제거됨) UI 표시",
+            "전체 선택/해제 기능 추가"
+          ],
+          "estimation": "3 points"
+        },
+        {
+          "id": "TASK-001-B",
+          "title": "Strategic Questions 선별 UI 구현",
+          "description": "Strategic Questions에서 유용한 질문만 선택할 수 있는 UI 추가",
+          "files": [
+            "web/src/pages/MeetingIntelligencePage.tsx",
+            "web/src/components/SelectableQuestions.tsx"
+          ],
+          "checklist": [
+            "질문별 Keep/Remove 토글 버튼 추가",
+            "선택된 질문들의 상태 관리 구현",
+            "질문 우선순위 정렬 기능",
+            "선택된 질문 수 카운터 표시"
+          ],
+          "estimation": "3 points"
+        },
+        {
+          "id": "TASK-001-C",
+          "title": "선별된 데이터 저장 API 구현",
+          "description": "세일즈가 선택한 키워드와 질문들을 DB에 저장하는 API 구현",
+          "files": [
+            "api_server.py",
+            "database/models.py"
+          ],
+          "checklist": [
+            "선별된 데이터 저장 API 엔드포인트 구현",
+            "Meeting과 연결된 selected_insights 테이블 설계",
+            "키워드/질문 타입별 분류 저장",
+            "중복 방지 및 업데이트 로직 구현"
+          ],
+          "estimation": "2 points"
+        }
+      ]
+    },
+    {
+      "id": "TASK-002",
+      "type": "parent",
+      "title": "세일즈 기술 수준 학습 시스템",
+      "description": "세일즈의 Keep/Remove 패턴을 학습하여 개인 기술 수준을 파악하는 시스템",
+      "priority": "high",
+      "estimation": "10 points",
+      "components": ["backend", "database", "ml"],
+      "subtasks": [
+        {
+          "id": "TASK-002-A",
+          "title": "기술 키워드 학습 데이터 모델링",
+          "description": "세일즈별 기술 키워드 선택 패턴 저장을 위한 DB 모델 설계",
+          "files": [
+            "database/models.py",
+            "database/schema_migration.sql"
+          ],
+          "checklist": [
+            "sales_tech_preferences 테이블 설계",
+            "키워드 카테고리 분류 (web, security, infrastructure 등)",
+            "사용자별 학습 데이터 누적 저장 구조",
+            "DB 마이그레이션 스크립트 작성"
+          ],
+          "estimation": "2 points"
+        },
+        {
+          "id": "TASK-002-B",
+          "title": "기술 수준 분석 엔진 구현",
+          "description": "세일즈의 선택 패턴을 분석하여 기술 수준 프로파일을 생성하는 로직",
+          "files": [
+            "utils/tech_level_analyzer.py",
+            "api_server.py"
+          ],
+          "checklist": [
+            "키워드 카테고리별 지식 수준 계산 알고리즘",
+            "학습 데이터 기반 기술 프로파일 생성",
+            "신뢰도 점수 계산 (충분한 데이터가 있는지)",
+            "프로파일 업데이트 로직 구현"
+          ],
+          "estimation": "4 points"
+        },
+        {
+          "id": "TASK-002-C",
+          "title": "개인화된 키워드 필터링 시스템",
+          "description": "학습된 기술 수준을 바탕으로 사용자별 맞춤 키워드만 추출",
+          "files": [
+            "agents/meeting_intelligence.py",
+            "utils/personalized_filter.py"
+          ],
+          "checklist": [
+            "사용자 기술 프로파일 기반 키워드 필터링",
+            "처음 사용자는 모든 키워드 표시",
+            "학습 데이터 충분한 사용자는 맞춤 필터링",
+            "필터링 결과 로깅 및 성능 모니터링"
+          ],
+          "estimation": "4 points"
+        }
+      ]
+    },
+    {
+      "id": "TASK-003",
+      "type": "parent",
+      "title": "Enhanced Meeting Details Report",
+      "description": "선별된 분석 결과를 View Details에서 보고서 형태로 표시",
+      "priority": "medium",
+      "estimation": "6 points",
+      "components": ["frontend"],
+      "subtasks": [
+        {
+          "id": "TASK-003-A",
+          "title": "Meeting Report 페이지 리팩토링",
+          "description": "MeetingDetailsPage를 세일즈 중심의 보고서 형태로 개편",
+          "files": [
+            "web/src/pages/MeetingDetailsPage.tsx",
+            "web/src/components/MeetingReport/"
+          ],
+          "checklist": [
+            "Executive Summary 섹션 구현",
+            "Selected Technical Keywords 표시",
+            "Selected Strategic Questions 표시",
+            "Key Insights & Next Steps 섹션",
+            "탭 형태로 정보 구조화"
+          ],
+          "estimation": "4 points"
+        },
+        {
+          "id": "TASK-003-B",
+          "title": "저장된 선별 데이터 조회 API",
+          "description": "미팅별로 저장된 선별된 분석 결과를 조회하는 API",
+          "files": [
+            "api_server.py",
+            "database/models.py"
+          ],
+          "checklist": [
+            "미팅별 선별된 인사이트 조회 API",
+            "키워드/질문 타입별 분류하여 반환",
+            "Meeting Details 페이지용 데이터 구조",
+            "성능 최적화 (JOIN 쿼리 최적화)"
+          ],
+          "estimation": "2 points"
+        }
+      ]
+    },
+    {
+      "id": "TASK-004",
+      "type": "standalone",
+      "title": "사용자 피드백 개선 시스템",
+      "description": "선별 기능 사용성 개선 및 학습 시스템 정확도 향상",
+      "priority": "low",
+      "estimation": "4 points",
+      "components": ["frontend", "backend"],
+      "checklist": [
+        "키워드/질문 선별 시 이유 입력 기능 (옵션)",
+        "AI 추천 정확도 피드백 수집",
+        "사용자별 선별 통계 대시보드",
+        "학습 모델 성능 지표 모니터링"
+      ],
+      "files": [
+        "web/src/components/FeedbackModal.tsx",
+        "web/src/pages/PersonalizationDashboard.tsx",
+        "utils/feedback_analyzer.py"
+      ]
+    }
+  ],
+  "technical_notes": {
+    "database_changes": [
+      "selected_meeting_insights 테이블 추가",
+      "sales_tech_preferences 테이블 추가",
+      "meeting_data 테이블에 personalization_applied 플래그 추가"
+    ],
+    "api_endpoints": [
+      "POST /api/meetings/{id}/save-selections",
+      "GET /api/meetings/{id}/selected-insights",
+      "GET /api/users/tech-profile",
+      "POST /api/users/tech-feedback"
+    ],
+    "parallel_work_strategy": {
+      "TASK-001": "Meeting Intelligence 페이지 UI 개선 (프론트엔드)",
+      "TASK-002": "백엔드 학습 시스템 구현 (백엔드/ML)",
+      "TASK-003": "Meeting Details 페이지 개선 (프론트엔드)"
+    }
+  },
+  "code_overlap_analysis": {
+    "shared_components": [
+      {
+        "component": "MeetingIntelligencePage.tsx",
+        "affected_tasks": ["TASK-001-A", "TASK-001-B"],
+        "resolution": "TASK-001 Parent issue로 관리하여 순차적 개발"
+      },
+      {
+        "component": "database/models.py",
+        "affected_tasks": ["TASK-001-C", "TASK-002-A", "TASK-003-B"],
+        "resolution": "DB 스키마는 TASK-001-C, TASK-002-A에서 먼저 구축 후 TASK-003-B에서 활용"
+      },
+      {
+        "component": "api_server.py",
+        "affected_tasks": ["TASK-001-C", "TASK-002-B", "TASK-003-B"],
+        "resolution": "API 엔드포인트별로 독립적 개발 가능"
+      }
+    ],
+    "parallel_development": [
+      "TASK-001 (선별 UI)과 TASK-002 (학습 시스템)은 완전히 병렬 개발 가능",
+      "TASK-003 (Meeting Details)은 TASK-001 완료 후 시작 권장"
+    ]
+  },
+  "implementation_order": [
+    "TASK-001-A, TASK-001-B (선별 UI - 병렬 개발)",
+    "TASK-001-C (선별 데이터 저장 API)",
+    "TASK-002-A (학습 데이터 모델링)",
+    "TASK-002-B, TASK-002-C (학습 엔진 및 필터링 - 병렬 개발)",
+    "TASK-003-A, TASK-003-B (보고서 페이지 - 병렬 개발)",
+    "TASK-004 (피드백 시스템 - 마지막)"
+  ],
+  "commit_structure": {
+    "pattern": "/features/{feature_name}",
+    "examples": [
+      "/features/selective-ai-analysis - 키워드/질문 선별 UI 구현",
+      "/features/tech-level-learning - 세일즈 기술 수준 학습 시스템",
+      "/features/personalized-filtering - 개인화된 AI 분석 필터링",
+      "/features/enhanced-meeting-report - 선별된 데이터 기반 미팅 보고서"
+    ]
+  }
+}
