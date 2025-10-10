@@ -11,7 +11,7 @@ import { useAPI, useMeetingLogs, useMeetingSummary, useQuestions, useAnalysis, u
 import toast from 'react-hot-toast';
 
 export default function MeetingIntelligencePage() {
-  const { user } = useAuth();
+  const { user: _user } = useAuth();
   const [currentInput, setCurrentInput] = useState('');
   const [analysisInterval, setAnalysisInterval] = useState(300); // 5 minutes = 300 seconds
   const [nextAnalysisCountdown, setNextAnalysisCountdown] = useState(300);
@@ -22,16 +22,16 @@ export default function MeetingIntelligencePage() {
   const [isContextAnalyzing, setIsContextAnalyzing] = useState(false);
   const [isManualSummaryLoading, setIsManualSummaryLoading] = useState(false);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const analysisIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
+  const analysisIntervalRef = useRef<number | null>(null);
   const previousSummaryRef = useRef<string>('');
 
   // API hooks
   const { isConnected, sessionId } = useAPI();
-  const { logs: meetingLogs, isLoading: logsLoading, addLog, lastLogsCount, refreshLogs } = useMeetingLogs();
+  const { logs: meetingLogs, isLoading: _logsLoading, addLog, lastLogsCount: _lastLogsCount, refreshLogs } = useMeetingLogs();
   const { summary, isLoading: summaryLoading, refreshSummary } = useMeetingSummary();
   const { questions: analysisQuestions, analysis: questionsAnalysis, isLoading: questionsLoading, generateQuestions } = useQuestions();
-  const { analysis, refreshAnalysis } = useAnalysis();
+  const { analysis: _analysis, refreshAnalysis: _refreshAnalysis } = useAnalysis();
   const { capturedContext, isLoading: contextLoading, refreshCapturedContext } = useCapturedContext();
 
   // Auto-scroll to bottom when new messages are added
@@ -84,7 +84,7 @@ export default function MeetingIntelligencePage() {
     if (meetingLogs.length > 0 && isConnected && sessionId) {
       console.log('🎯 First meeting log detected, initializing data:', {
         logsLength: meetingLogs.length,
-        hasAnalysis: !!analysis
+        hasAnalysis: !!_analysis
       });
 
       // Load existing summary when we have actual logs
@@ -387,7 +387,7 @@ export default function MeetingIntelligencePage() {
                         <div>
                           <h4 className="text-sm font-semibold text-foreground mb-2">🔤 기술 키워드</h4>
                           <div className="space-y-2">
-                            {capturedContext.technical_keywords.slice(0, 3).map((item, index) => (
+                            {capturedContext.technical_keywords.slice(0, 3).map((item: any, index: number) => (
                               <div key={index} className="border-l-2 border-blue-200 pl-3">
                                 <div className="text-xs font-medium text-foreground">{item.term}</div>
                                 <div className="text-xs text-muted-foreground mb-1">{item.definition}</div>
@@ -424,7 +424,7 @@ export default function MeetingIntelligencePage() {
                               <div className="border-l-2 border-purple-200 pl-3">
                                 <div className="text-xs font-medium text-foreground">핵심 인사이트</div>
                                 <div className="space-y-1">
-                                  {capturedContext.technical_environment.key_insights.slice(0, 2).map((insight, idx) => (
+                                  {capturedContext.technical_environment.key_insights.slice(0, 2).map((insight: string, idx: number) => (
                                     <div key={idx} className="text-xs text-muted-foreground">• {insight}</div>
                                   ))}
                                 </div>
@@ -439,7 +439,7 @@ export default function MeetingIntelligencePage() {
                         <div>
                           <h4 className="text-sm font-semibold text-foreground mb-2">💼 세일즈 이해 노트</h4>
                           <div className="space-y-1">
-                            {capturedContext.sales_understanding_notes.slice(0, 3).map((note, index) => (
+                            {capturedContext.sales_understanding_notes.slice(0, 3).map((note: string, index: number) => (
                               <div key={index} className="text-xs text-muted-foreground border-l-2 border-yellow-200 pl-3">
                                 • {note}
                               </div>

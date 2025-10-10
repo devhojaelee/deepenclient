@@ -24,7 +24,7 @@ export default function ClientsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [withResearch, setWithResearch] = useState(false);
 
-  const { user } = useAuth();
+  const { user: _user } = useAuth();
 
   useEffect(() => {
     loadClients();

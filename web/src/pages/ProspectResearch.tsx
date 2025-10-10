@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Building, Search, MessageSquare, FileText, Zap, Wifi, WifiOff, RefreshCw, Globe, MapPin, Hash, User, Info, Briefcase, TrendingUp, Users, AlertCircle, CheckCircle, Clock, Home } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Building, Search, FileText, Wifi, WifiOff, RefreshCw, Globe, MapPin, Hash, User, Info, Briefcase, TrendingUp, Users, AlertCircle, CheckCircle, Clock } from 'lucide-react';
 import Breadcrumb from '../components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,9 +62,9 @@ export default function ProspectResearch() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [researchResult, setResearchResult] = useState<ProspectResearchResult | null>(null);
   const [researchStep, setResearchStep] = useState<string>('');
-  const [isConnected, setIsConnected] = useState(true);
+  const [isConnected, _setIsConnected] = useState(true);
   const [progressData, setProgressData] = useState<ProgressData | null>(null);
-  const [progressInterval, setProgressInterval] = useState<NodeJS.Timeout | null>(null);
+  const [progressInterval, setProgressInterval] = useState<number | null>(null);
 
   // Check API connection (commented out to reduce API calls)
   // useEffect(() => {

@@ -40,7 +40,7 @@ export default function ClientMeetingsPage() {
     try {
       setIsLoading(true);
       const [clientData, meetingsData] = await Promise.all([
-        ClientAPI.getById(parseInt(clientId)),
+        ClientAPI.get(parseInt(clientId)),
         MeetingAPI.getByClient(parseInt(clientId))
       ]);
 
@@ -66,8 +66,7 @@ export default function ClientMeetingsPage() {
     setIsCreating(true);
 
     try {
-      await MeetingAPI.create({
-        client_id: parseInt(clientId),
+      await MeetingAPI.create(parseInt(clientId), {
         title: createForm.title.trim(),
         description: createForm.description.trim() || undefined,
         meeting_date: createForm.meeting_date || undefined,

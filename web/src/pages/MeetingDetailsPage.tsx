@@ -1,24 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import Navigation from '../components/Navigation';
 import Breadcrumb from '../components/Breadcrumb';
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { MeetingAPI, MeetingDataAPI, ClientAPI, type Meeting, type MeetingData, type Client } from '../lib/api';
-import { ArrowLeft, Plus, Calendar, Clock, FileText, Trash2, Save, MessageSquare, Bot } from 'lucide-react';
-
-const MEETING_DATA_TYPES = [
-  { value: 'summary', label: 'Meeting Summary' },
-  { value: 'technical_analysis', label: 'Technical Analysis' },
-  { value: 'strategic_questions', label: 'Strategic Questions' },
-  { value: 'captured_context', label: 'Captured Context' },
-  { value: 'raw_logs', label: 'Raw Meeting Logs' },
-  { value: 'notes', label: 'Additional Notes' },
-];
+import { ArrowLeft, Calendar, Clock, FileText, Bot } from 'lucide-react';
 
 export default function MeetingDetailsPage() {
   const { meetingId } = useParams<{ meetingId: string }>();
@@ -26,17 +14,11 @@ export default function MeetingDetailsPage() {
 
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [client, setClient] = useState<Client | null>(null);
-  const [meetingData, setMeetingData] = useState<MeetingData[]>([]);
+  const [meetingData, setMeetingData] = useState<MeetingData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [createForm, setCreateForm] = useState({
-    data_type: '',
-    content: '',
-  });
-  const [isCreating, setIsCreating] = useState(false);
-  const [editingData, setEditingData] = useState<{ id: number; content: string } | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
   const [isProcessingAI, setIsProcessingAI] = useState(false);
+  const [newLogContent, setNewLogContent] = useState('');
+  const [isAddingLog, setIsAddingLog] = useState(false);
 
   useEffect(() => {
     if (!meetingId) {
@@ -53,8 +35,8 @@ export default function MeetingDetailsPage() {
     try {
       setIsLoading(true);
       const [meetingResponse, dataResponse] = await Promise.all([
-        MeetingAPI.getById(parseInt(meetingId)),
-        MeetingDataAPI.getByMeeting(parseInt(meetingId))
+        MeetingAPI.get(parseInt(meetingId)),
+        MeetingDataAPI.get(parseInt(meetingId))
       ]);
 
       setMeeting(meetingResponse);
@@ -63,7 +45,7 @@ export default function MeetingDetailsPage() {
       // Load client data for breadcrumb
       if (meetingResponse.client_id) {
         try {
-          const clientResponse = await ClientAPI.getById(meetingResponse.client_id);
+          const clientResponse = await ClientAPI.get(meetingResponse.client_id);
           setClient(clientResponse);
         } catch (error) {
           console.error('Error loading client data:', error);
@@ -76,95 +58,6 @@ export default function MeetingDetailsPage() {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleCreateSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!createForm.data_type || !createForm.content.trim() || !meetingId) {
-      toast.error('Data type and content are required');
-      return;
-    }
-
-    setIsCreating(true);
-
-    try {
-      await MeetingDataAPI.create({
-        meeting_id: parseInt(meetingId),
-        data_type: createForm.data_type,
-        content: createForm.content.trim(),
-      });
-
-      toast.success('Meeting data created successfully');
-      setCreateForm({ data_type: '', content: '' });
-      setShowCreateForm(false);
-      loadMeetingData();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to create meeting data');
-    } finally {
-      setIsCreating(false);
-    }
-  };
-
-  const handleSaveEdit = async (dataId: number, newContent: string) => {
-    if (!newContent.trim()) {
-      toast.error('Content cannot be empty');
-      return;
-    }
-
-    setIsSaving(true);
-
-    try {
-      await MeetingDataAPI.update(dataId, { content: newContent.trim() });
-      toast.success('Meeting data updated successfully');
-      setEditingData(null);
-      loadMeetingData();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to update meeting data');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleDeleteData = async (dataId: number, dataType: string) => {
-    if (!confirm(`Are you sure you want to delete this ${dataType}?`)) {
-      return;
-    }
-
-    try {
-      await MeetingDataAPI.delete(dataId);
-      toast.success('Meeting data deleted successfully');
-      loadMeetingData();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to delete meeting data');
-    }
-  };
-
-  const formatDateTime = (dateString: string) => {
-    return new Date(dateString).toLocaleString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  const getDataTypeLabel = (type: string) => {
-    const typeObj = MEETING_DATA_TYPES.find(t => t.value === type);
-    return typeObj ? typeObj.label : type;
-  };
-
-  const getDataTypeColor = (type: string) => {
-    const colors = {
-      summary: 'bg-blue-100 text-blue-800',
-      technical_analysis: 'bg-green-100 text-green-800',
-      strategic_questions: 'bg-purple-100 text-purple-800',
-      captured_context: 'bg-orange-100 text-orange-800',
-      raw_logs: 'bg-gray-100 text-gray-800',
-      notes: 'bg-yellow-100 text-yellow-800',
-    };
-    return colors[type as keyof typeof colors] || 'bg-gray-100 text-gray-800';
   };
 
   const handleProcessWithAI = async () => {
@@ -187,6 +80,35 @@ export default function MeetingDetailsPage() {
     } finally {
       setIsProcessingAI(false);
     }
+  };
+
+  const handleAddLog = async () => {
+    if (!meetingId || !newLogContent.trim()) {
+      toast.error('Log content cannot be empty');
+      return;
+    }
+
+    setIsAddingLog(true);
+    try {
+      await MeetingDataAPI.addLog(parseInt(meetingId), newLogContent.trim());
+      toast.success('Log added successfully');
+      setNewLogContent('');
+      loadMeetingData();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to add log');
+    } finally {
+      setIsAddingLog(false);
+    }
+  };
+
+  const formatDateTime = (dateString: string) => {
+    return new Date(dateString).toLocaleString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   };
 
   if (isLoading) {
@@ -248,150 +170,88 @@ export default function MeetingDetailsPage() {
                 <Bot className="h-4 w-4" />
                 {isProcessingAI ? 'Processing with AI...' : 'Process with AI'}
               </Button>
-              <Button onClick={() => setShowCreateForm(true)} className="flex items-center gap-2">
-                <Plus className="h-4 w-4" />
-                Add Data
-              </Button>
             </div>
           </div>
         </div>
 
-        {showCreateForm && (
-          <div className="mb-8 bg-white rounded-lg shadow p-6">
-            <h2 className="text-xl font-semibold text-gray-900 mb-4">Add Meeting Data</h2>
-            <form onSubmit={handleCreateSubmit} className="space-y-4">
-              <div>
-                <Label htmlFor="data-type">Data Type *</Label>
-                <Select value={createForm.data_type} onValueChange={(value) => setCreateForm({ ...createForm, data_type: value })}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select data type..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MEETING_DATA_TYPES.map((type) => (
-                      <SelectItem key={type.value} value={type.value}>
-                        {type.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+        {/* Meeting Logs */}
+        <div className="mb-6 bg-white rounded-lg shadow p-6">
+          <h2 className="text-xl font-semibold text-gray-900 mb-4">Meeting Logs ({meetingData?.logs_count || 0})</h2>
 
-              <div>
-                <Label htmlFor="content">Content *</Label>
-                <Textarea
-                  id="content"
-                  value={createForm.content}
-                  onChange={(e) => setCreateForm({ ...createForm, content: e.target.value })}
-                  placeholder="Enter the meeting data content..."
-                  rows={6}
-                  required
-                />
-              </div>
+          {meetingData && meetingData.meeting_logs && meetingData.meeting_logs.length > 0 ? (
+            <div className="space-y-3 mb-4">
+              {meetingData.meeting_logs.map((log) => (
+                <div key={log.id} className="border-l-4 border-indigo-500 pl-4 py-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm text-gray-700">{log.content}</p>
+                    <span className="text-xs text-gray-500">{formatDateTime(log.timestamp)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-gray-500 mb-4">No logs yet</p>
+          )}
 
-              <div className="flex gap-3">
-                <Button type="submit" disabled={isCreating}>
-                  {isCreating ? 'Creating...' : 'Add Data'}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setShowCreateForm(false);
-                    setCreateForm({ data_type: '', content: '' });
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
+          {/* Add New Log */}
+          <div className="border-t pt-4">
+            <Textarea
+              value={newLogContent}
+              onChange={(e) => setNewLogContent(e.target.value)}
+              placeholder="Add a new meeting log..."
+              rows={3}
+              className="mb-2"
+            />
+            <Button onClick={handleAddLog} disabled={isAddingLog}>
+              {isAddingLog ? 'Adding...' : 'Add Log'}
+            </Button>
+          </div>
+        </div>
+
+        {/* Meeting Summary */}
+        {meetingData?.meeting_summary && (
+          <div className="mb-6 bg-white rounded-lg shadow p-6">
+            <h2 className="text-xl font-semibold text-gray-900 mb-4">Meeting Summary</h2>
+            <div className="prose max-w-none">
+              <pre className="whitespace-pre-wrap text-sm text-gray-700 font-sans">
+                {meetingData.meeting_summary}
+              </pre>
+            </div>
           </div>
         )}
 
-        {meetingData.length === 0 ? (
+        {/* Strategic Questions */}
+        {meetingData?.strategic_questions && meetingData.strategic_questions.length > 0 && (
+          <div className="mb-6 bg-white rounded-lg shadow p-6">
+            <h2 className="text-xl font-semibold text-gray-900 mb-4">Strategic Questions</h2>
+            <ul className="list-disc list-inside space-y-2">
+              {meetingData.strategic_questions.map((question, index) => (
+                <li key={index} className="text-gray-700">{question}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Captured Context */}
+        {meetingData?.captured_context && Object.keys(meetingData.captured_context).length > 0 && (
+          <div className="mb-6 bg-white rounded-lg shadow p-6">
+            <h2 className="text-xl font-semibold text-gray-900 mb-4">Captured Context</h2>
+            <div className="prose max-w-none">
+              <pre className="whitespace-pre-wrap text-sm text-gray-700 font-sans">
+                {JSON.stringify(meetingData.captured_context, null, 2)}
+              </pre>
+            </div>
+          </div>
+        )}
+
+        {/* Empty State */}
+        {(!meetingData || (meetingData.logs_count === 0 && !meetingData.meeting_summary)) && (
           <div className="bg-white rounded-lg shadow p-8 text-center">
             <FileText className="h-12 w-12 text-gray-400 mx-auto mb-4" />
             <h3 className="text-lg font-semibold text-gray-900 mb-2">No meeting data yet</h3>
             <p className="text-gray-600 mb-4">
-              Start by adding meeting summaries, notes, or analysis data
+              Start by adding meeting logs above or process with AI to generate analysis
             </p>
-            <Button onClick={() => setShowCreateForm(true)} className="flex items-center gap-2">
-              <Plus className="h-4 w-4" />
-              Add First Data Entry
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {meetingData.map((data) => (
-              <div key={data.id} className="bg-white rounded-lg shadow">
-                <div className="p-6">
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-center gap-3">
-                      <span className={`px-3 py-1 rounded-full text-xs font-medium ${getDataTypeColor(data.data_type)}`}>
-                        {getDataTypeLabel(data.data_type)}
-                      </span>
-                      <div className="flex items-center text-sm text-gray-500">
-                        <Clock className="h-4 w-4 mr-1" />
-                        {formatDateTime(data.created_at)}
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      {editingData?.id === data.id ? (
-                        <>
-                          <Button
-                            size="sm"
-                            onClick={() => handleSaveEdit(data.id, editingData.content)}
-                            disabled={isSaving}
-                          >
-                            <Save className="h-4 w-4 mr-1" />
-                            {isSaving ? 'Saving...' : 'Save'}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setEditingData(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setEditingData({ id: data.id, content: data.content })}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleDeleteData(data.id, getDataTypeLabel(data.data_type))}
-                            className="text-red-600 hover:text-red-700"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {editingData?.id === data.id ? (
-                    <Textarea
-                      value={editingData.content}
-                      onChange={(e) => setEditingData({ ...editingData, content: e.target.value })}
-                      rows={6}
-                      className="w-full"
-                    />
-                  ) : (
-                    <div className="prose max-w-none">
-                      <pre className="whitespace-pre-wrap text-sm text-gray-700 font-sans">
-                        {data.content}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
           </div>
         )}
       </div>
