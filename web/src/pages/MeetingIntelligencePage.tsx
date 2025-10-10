@@ -373,7 +373,7 @@ export default function MeetingIntelligencePage() {
                 <CardTitle className="flex flex-col gap-3">
                   <div className="flex items-center gap-2">
                     <FileText className="h-5 w-5" />
-                    Captured Context
+                    What are the customer talking about?
                     {(contextLoading || isContextAnalyzing) && <div className="h-2 w-2 bg-primary rounded-full animate-pulse" />}
                   </div>
                 </CardTitle>
@@ -387,15 +387,12 @@ export default function MeetingIntelligencePage() {
                         <div>
                           <h4 className="text-sm font-semibold text-foreground mb-2">🔤 기술 키워드</h4>
                           <div className="space-y-2">
-                            {capturedContext.technical_keywords.slice(0, 3).map((item, index) => (
+                            {capturedContext.technical_keywords.map((item, index) => (
                               <div key={index} className="border-l-2 border-blue-200 pl-3">
                                 <div className="text-xs font-medium text-foreground">{item.term}</div>
                                 <div className="text-xs text-muted-foreground mb-1">{item.definition}</div>
                                 {item.customer_context && (
                                   <div className="text-xs text-blue-600 mb-1">🔍 고객 맥락: {item.customer_context}</div>
-                                )}
-                                {item.understanding_tip && (
-                                  <div className="text-xs text-green-600">💡 {item.understanding_tip}</div>
                                 )}
                               </div>
                             ))}
@@ -439,7 +436,7 @@ export default function MeetingIntelligencePage() {
                         <div>
                           <h4 className="text-sm font-semibold text-foreground mb-2">💼 세일즈 이해 노트</h4>
                           <div className="space-y-1">
-                            {capturedContext.sales_understanding_notes.slice(0, 3).map((note, index) => (
+                            {capturedContext.sales_understanding_notes.map((note, index) => (
                               <div key={index} className="text-xs text-muted-foreground border-l-2 border-yellow-200 pl-3">
                                 • {note}
                               </div>

@@ -1,25 +1,3 @@
-"""
-Phase 2: Meeting Intelligence Agent - Real-time Meeting Analysis System
-
-This is the Phase 2 agent that handles real-time meeting analysis with enhanced
-context from Phase 1 prospect research data. It integrates with the multi-agent
-prospect research system to provide contextually-aware meeting insights.
-
-Required Dependencies:
-pip install langgraph langchain langchain_openai python-dotenv pyboxen
-
-Environment Setup:
-Create a .env file in the same directory with:
-OPENAI_API_KEY=your_openai_api_key_here
-
-Architecture:
-This system implements enhanced meeting analysis flows:
-1. Note Accumulation: Sales rep adds notes to central state
-2. Context Integration: Load Phase 1 prospect research data
-3. Enhanced Analysis: Timer triggers LLM analysis with research context
-4. Contextual Questions: Generate informed questions based on research
-"""
-
 import json
 import os
 import re
@@ -37,9 +15,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Import Phase 1 research capability
 try:
     from database.models import Company
-    from config import Phase2Config
 except ImportError as e:
-    print(f"Warning: Could not import some utilities: {e}")
+    print(f"Warning: Could not import database models: {e}")
     print("Phase 1 integration will be limited.")
 
 
@@ -221,16 +198,6 @@ class GraphState(TypedDict):
     phase1_context: Dict[str, Any]  # Phase 1 research data for context
     enhanced_analysis: Dict[str, Any]  # Analysis enhanced with Phase 1 context
 
-# Global state to simulate the central state management
-current_state: GraphState = {
-    "raw_meeting_logs": [],
-    "organized_notes": "",
-    "analysis_json": {},
-    "company_name": "",
-    "phase1_context": {},
-    "enhanced_analysis": {}
-}
-
 # Initialize OpenAI LLMs - separate instances for different purposes
 llm_text = ChatOpenAI(
     model="gpt-5",
@@ -284,127 +251,33 @@ def load_phase1_context(company_name: str, user_id: int = 1) -> Dict[str, Any]:
         print(f"❌ Failed to load Phase 1 context: {str(e)}")
         return {}
 
-def enhance_meeting_logs_with_context(raw_logs: List[str], phase1_context: Dict[str, Any]) -> str:
-    """
-    Enhance meeting logs with Phase 1 research context
-
-    Args:
-        raw_logs: Raw meeting logs
-        phase1_context: Phase 1 research data
-
-    Returns:
-        Enhanced meeting summary with context
-    """
-    if not phase1_context:
-        return "\n".join(raw_logs)
-
-    try:
-        # Extract key information from Phase 1 research
-        company_name = phase1_context.get("company_name", "Unknown Company")
-        industry_analysis = phase1_context.get("industry_analysis", {})
-        business_analysis = phase1_context.get("business_analysis", {})
-
-        context_summary = f"""
-=== PHASE 1 RESEARCH CONTEXT ===
-Company: {company_name}
-
-Industry Context:
-- Industry: {industry_analysis.get('industry', 'Not available')}
-- Key Keywords: {', '.join(industry_analysis.get('key_keywords', []))}
-
-Business Context:
-- Business Model: {business_analysis.get('business_model', 'Not available')}
-- Revenue Streams: {', '.join(business_analysis.get('revenue_streams', []))}
-- Competitors: {', '.join([c.get('name', 'Unknown') for c in business_analysis.get('competitors', [])])}
-
-=== MEETING LOGS ===
-"""
-
-        meeting_logs = "\n".join(raw_logs)
-        return context_summary + meeting_logs
-
-    except Exception as e:
-        print(f"❌ Failed to enhance meeting logs: {str(e)}")
-        return "\n".join(raw_logs)
-
-def generate_contextual_questions(analysis_json: Dict[str, Any], phase1_context: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Generate questions enhanced with Phase 1 research context
-
-    Args:
-        analysis_json: Current meeting analysis
-        phase1_context: Phase 1 research data
-
-    Returns:
-        Enhanced analysis with contextual questions
-    """
-    if not phase1_context:
-        return analysis_json
-
-    try:
-        # Create prompt for contextual question generation
-        system_prompt = """You are an expert B2B sales intelligence analyst. Generate technical questions based on:
-
-1. Current meeting analysis
-2. Phase 1 research context about the company
-
-Focus on questions that leverage the research context to dig deeper into pain points and technical challenges.
-
-OUTPUT FORMAT: JSON with enhanced questions organized by levels (1, 2, 3)"""
-
-        context_data = f"""
-MEETING ANALYSIS:
-{json.dumps(analysis_json, ensure_ascii=False, indent=2)}
-
-PHASE 1 RESEARCH CONTEXT:
-{json.dumps(phase1_context, ensure_ascii=False, indent=2)}
-"""
-
-        # Use LLMManager with fallback for robustness
-        if llm_manager:
-            enhanced_analysis = llm_manager.analyze_with_fallback(
-                system_prompt=system_prompt,
-                user_input=context_data,
-                expected_json=True,
-                fallback_structure=analysis_json  # Return original if fails
-            )
-        else:
-            # Fallback to basic method
-            response = llm_json.invoke([
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": context_data}
-            ])
-            enhanced_analysis = LLMManager.parse_json_response(response.content) or analysis_json
-
-        # Merge with existing analysis
-        if enhanced_analysis and enhanced_analysis != analysis_json:
-            analysis_json.update(enhanced_analysis)
-
-        return analysis_json
-
-    except Exception as e:
-        print(f"❌ Failed to generate contextual questions: {str(e)}")
-        return analysis_json
-
-def set_company_context(company_name: str, user_id: int = 1):
+def set_company_context(company_name: str, user_id: int = 1) -> Dict[str, Any]:
     """
     Set the company context for the current meeting session
+
+    Note: This function is now deprecated - use DeepenClientAgent class methods instead
+    for web API integration. This is kept for backward compatibility only.
 
     Args:
         company_name: Name of the company for this meeting
         user_id: User ID for database operations
+
+    Returns:
+        Dict containing company_name and phase1_context
     """
-    global current_state
+    phase1_context = load_phase1_context(company_name, user_id)
 
-    current_state["company_name"] = company_name
-    current_state["phase1_context"] = load_phase1_context(company_name, user_id)
-
-    if current_state["phase1_context"]:
+    if phase1_context:
         print(f"🎯 Company context set for: {company_name}")
         print(f"📊 Phase 1 research data loaded successfully")
     else:
         print(f"⚠️ No Phase 1 research available for: {company_name}")
         print(f"💡 Tip: Run Phase 1 research first for enhanced analysis")
+
+    return {
+        "company_name": company_name,
+        "phase1_context": phase1_context
+    }
 
 # Phase 2 Multi-Agent System Classes
 
@@ -668,113 +541,58 @@ class ContextualAnalyst:
 
 # Prompt Templates for Meeting Intelligence
 
-def create_technical_questions_prompt(previous_analysis_json: str, organized_notes: str, enhanced_context: str = "") -> str:
-    """Create prompt for generating technical questions based on meeting analysis"""
+def extract_keywords_from_summary(meeting_summary: str) -> List[str]:
+    """
+    Extract technical keywords from meeting summary's "## 기술적 키워드" section
 
-    base_prompt = f"""
-# 역할
-당신은 "DeepenClient Agent"라는 글로벅 빅테크에서 근무하는 30년 경력의 Solutions Architect입니다. 당신의 임무는 정리된 회의 노트를 분석하여, 기술적 이해도가 낮은 세일즈 담당자가 고객의 기술적 상황을 효과적으로 digging할 수 있도록 맞춤형 질문을 생성하는 것입니다.
+    Args:
+        meeting_summary: Meeting summary text with keyword section
 
-# 핵심 임무
-1. 고객의 현재 기술 스택을 명확히 파악한다.
-2. 고객이 기술적으로 어떤 문제를 겪고있는지, 그리고 그 문제를 왜 해결하려고 하는지 파악한다.
-3. 고객의 기술적 문제를 다각도로 이해하기 위해 필요한 질문들을 생성한다.
-
-# 이전 분석 결과 (JSON):
-{previous_analysis_json}
-
-# 현재 정리된 미팅 노트:
-{organized_notes}
-
-- 이전 분석이 있다면 새로운 정보를 통합하여 개선된 분석을 제공하세요
-
-# 출력 형식
-반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트는 포함하지 마세요.
-
-{{
-    "core_business_goal": "고객의 핵심 비즈니스 목표 요약",
-    "as_is_and_challenges": {{
-        "current_system_hypothesis": "현재 시스템에 대한 가설",
-        "technical_challenge_1": "첫 번째 기술적 도전과제",
-        "technical_challenge_2": "두 번째 기술적 도전과제"
-    }},
-    "level_1_surface_questions": [
-        "표면적 질문들 - 기본적인 정보 확인용",
-        "예: 현재 어떤 기술을 사용하고 계신가요?"
-    ],
-    "level_2_technical_questions": [
-        "기술적 깊이 질문들 - 구체적인 기술적 문제 파악용",
-        "예: 현재 시스템에서 어떤 병목현상을 겪고 계신가요?"
-    ],
-    "level_3_technical_questions": [
-        "기술적 심화 질문들 - 비즈니스 임팩트와 연결된 심화 기술 질문",
-        "예: 이 기술적 문제가 비즈니스에 어떤 영향을 미치고 있나요?"
-    ]
-}}
-
-중요사항:
-- 모든 응답은 한국어로 작성
-- 각 레벨별 질문은 최소 1개, 최대 5개 생성
-- 질문은 고객의 구체적 상황에 맞춰 맞춤형으로 생성
-- JSON 형식을 정확히 준수
-"""
-
-    if enhanced_context:
-        base_prompt += enhanced_context
-
-    return base_prompt
-
-
-def create_captured_context_prompt(meeting_summary: str) -> str:
-    """Create prompt for generating captured context with technical keywords for sales teams"""
-
-    # Extract keywords from "## 기술적 키워드" section in meeting summary
+    Returns:
+        List of extracted keywords
+    """
     extracted_keywords = []
     try:
-        import re
         # Find the section between "## 기술적 키워드" and the next "##" or end
         keyword_section_match = re.search(r'## 기술적 키워드\s*\n(.*?)(?=\n##|\Z)', meeting_summary, re.DOTALL)
         if keyword_section_match:
             keyword_text = keyword_section_match.group(1).strip()
-            # Extract keywords (split by comma, newline, or bullet points)
-            raw_keywords = re.split(r'[,\n•\-]+', keyword_text)
+            # Extract keywords (split by comma only, preserve hyphens in keywords like "Out-of-Memory")
+            raw_keywords = re.split(r'[,\n]+', keyword_text)
             extracted_keywords = [k.strip() for k in raw_keywords if k.strip() and k.strip() != '[미기재]']
     except Exception as e:
         print(f"⚠️ Failed to extract keywords from summary: {e}")
 
-    # Build mandatory keywords instruction
-    mandatory_keywords_instruction = ""
-    if extracted_keywords:
-        keywords_list = ", ".join(extracted_keywords)
-        mandatory_keywords_instruction = f"""
+    return extracted_keywords
 
-**필수 설명 키워드**: 미팅 요약의 "기술적 키워드" 섹션에서 추출된 다음 키워드들을 반드시 모두 설명해야 합니다:
-{keywords_list}
 
-위 키워드들은 technical_keywords 배열에 반드시 포함되어야 합니다. 누락하지 마세요!
-"""
+def create_captured_context_prompt(meeting_summary: str, extracted_keywords: List[str]) -> str:
+    """Create prompt for generating captured context with pre-filled keywords"""
+
+    # Build pre-filled keyword template
+    keyword_template = []
+    for keyword in extracted_keywords:
+        keyword_template.append({
+            "term": keyword,
+            "definition": "[이 키워드를 중학생 수준에서 이해할 수 있도록 쉽게 설명해주세요.]",
+            "customer_context": "[고객이 이 키워드를 언급한 맥락을, 중학생 수준에서 이해할 수 있도록 쉽게 설명해주세요.]"
+        })
+
+    keyword_template_json = json.dumps(keyword_template, ensure_ascii=False, indent=4)
 
     return f"""당신은 미팅 요약을 분석하여 세일즈 담당자를 위한 기술적 컨텍스트를 추출하는 전문가입니다.
-
 **핵심 원칙**: 기술 용어를 설명할 때는 비전공자가 이해할 수 있도록 최대한 쉽게 설명하세요.
-{mandatory_keywords_instruction}
 
 미팅 요약:
 {meeting_summary}
 
+**중요**: 아래 technical_keywords 배열의 각 키워드에 대해 definition, customer_context를 채워주세요.
+키워드는 이미 추출되어 있으므로, **term 필드는 절대 변경하지 마세요**. 설명만 채워넣으면 됩니다.
+
 아래 JSON 형식으로만 응답하세요. 다른 텍스트나 설명은 절대 포함하지 마세요.
 
-JSON 스키마:
-
 {{
-  "technical_keywords": [
-    {{
-      "term": "고객이 언급한 기술 키워드",
-      "definition": "기술 용어의 정의 (전문 용어 사용 최소화, 쉬운 설명)",
-      "customer_context": "고객이 이 기술을 언급한 맥락",
-      "understanding_tip": "세일즈가 이 기술을 이해하기 위한 팁 (쉬운 용어로)"
-    }}
-  ],
+  "technical_keywords": {keyword_template_json},
   "technical_environment": {{
     "current_systems": "고객의 현재 기술 시스템 설명 (쉬운 용어로)",
     "technical_challenges": "고객이 언급한 기술적 문제점들 (쉬운 용어로)",
@@ -786,12 +604,9 @@ JSON 스키마:
 }}
 
 중요:
-- 반드시 위의 JSON 스키마를 정확히 따라주세요
-- 다른 설명 텍스트 없이 오직 JSON만 출력하세요
-- 모든 문자열은 따옴표로 감싸주세요
-- 미팅 요약의 "기술적 키워드" 섹션에 있는 모든 키워드를 반드시 설명하세요
-- 모든 기술 용어를 설명할 때는, 비전공자가 이해할 수 있도록 최대한 쉽게 설명해야합니다
-- technical_keywords 배열에는 최소 1개 이상의 키워드를 포함하세요
+- technical_keywords 배열의 각 객체에서 "term" 필드는 그대로 유지하고, definition과 customer_context만 채워주세요
+- 모든 기술 용어를 설명할 때는 비전공자가 이해할 수 있도록 최대한 쉽게 설명해야 합니다
+- 오직 JSON만 출력하세요 (다른 텍스트 포함 금지)
 """
 
 
@@ -799,10 +614,9 @@ def create_simple_questions_prompt(summary: str) -> str:
     """Create prompt for generating simple technical questions (fast fallback mode)"""
 
     return f"""
-당신은 전세계 최고의 technical presales engineer입니다.
-다음 미팅 요약을 바탕으로 고객에게 물어봐야 할 핵심 질문을 생성해주세요.
-기술을 전혀 모르는 영업 담당자가 읽는다고 생각하고, 최대한 쉽고 일반적인 용어를 사용하고, 줄임말은 지양합니다.
-그리고 질문의 앞뒤 논리가 일관되어야 합니다.
+당신은 "DeepenClient Agent"라는 글로벅 빅테크에서 근무하는 30년 경력의 Solutions Architect입니다.
+당신의 임무는 정리된 회의 노트를 분석하여, 기술적 이해도가 낮은 세일즈 담당자가 고객의 기술적 상황을 효과적으로 digging할 수 있도록 맞춤형 질문을 생성하는 것입니다.
+고객의 상황을 파악하기에 도움이 된다고 생각하는 기술적인 질문을 해주세요.
 **중요** : 미팅의 내용과 동떨어진 질문은 아닌지 한번 더 생각하세요.
 
 미팅 요약:
@@ -889,23 +703,6 @@ class QuestionGenerator:
                 return state
 
             print("❓ Step 4: QuestionGenerator - Generating technical questions...")
-
-            # Use enhanced analysis from ContextualAnalyst if available
-            enhanced_analysis = state.get("enhanced_analysis", {})
-
-            # Format the prompt template using organized notes and enhanced analysis
-            analysis_json = state["analysis_json"] if isinstance(state["analysis_json"], dict) else {}
-            previous_analysis = json.dumps(analysis_json, ensure_ascii=False, indent=2)
-
-            # Include enhanced analysis in the context
-            if enhanced_analysis:
-                enhanced_context = f"""
-
-=== ENHANCED CONTEXTUAL ANALYSIS ===
-{json.dumps(enhanced_analysis, ensure_ascii=False, indent=2)}
-"""
-            else:
-                enhanced_context = ""
 
             # Create simple questions prompt using centralized utility
             formatted_prompt = create_simple_questions_prompt(state["organized_notes"])
@@ -995,175 +792,6 @@ def create_processing_graph():
 
     # Compile the graph
     return workflow.compile()
-
-# Global compiled graph
-processing_graph = create_processing_graph()
-
-# External function to add meeting logs (outside LangGraph)
-def add_meeting_log(log_entry: str) -> None:
-    """
-    Add raw meeting log entry to global state (called outside LangGraph workflow).
-    
-    Args:
-        log_entry: New meeting log from salesperson
-    """
-    global current_state
-    
-    # Directly append to raw_meeting_logs
-    current_state["raw_meeting_logs"].append(log_entry)
-    
-    # Display current state
-    print(f"\n📝 Meeting log received: {log_entry}")
-    print(f"📊 Total raw logs: {len(current_state['raw_meeting_logs'])}")
-    print("Recent logs:")
-    for i, log_item in enumerate(current_state['raw_meeting_logs'][-3:], 1):
-        idx = len(current_state['raw_meeting_logs']) - 3 + i
-        if idx > 0:
-            print(f"  {idx}. {log_item}")
-
-# Trigger 3-step LangGraph workflow processing
-def trigger_periodic_processing() -> None:
-    """
-    Trigger the 3-step processing workflow (process_logs -> create_summary -> generate_questions).
-    This runs every 30 seconds asynchronously.
-    """
-    global current_state
-    
-    if not current_state["raw_meeting_logs"]:
-        print("⚠️ No raw meeting logs to process.")
-        return
-    
-    print("\n🚀 STARTING 4-AGENT ANALYSIS WORKFLOW...")
-
-    # Run the 4-agent processing graph (process_logs -> create_summary -> contextual_analysis -> generate_questions)
-    # Each agent will print its own progress message
-    result = processing_graph.invoke(current_state)
-    
-    # Update global state with results
-    current_state = result
-    
-    # Display meeting summary
-    if current_state.get("organized_notes"):
-        print(f"\n📋 Meeting Summary:")
-        print("─" * 50)
-        print(current_state["organized_notes"])
-        print("─" * 50)
-    
-    # Display the analysis with nice formatting (Phase 2 Enhanced)
-    analysis = current_state["analysis_json"]
-    if analysis and isinstance(analysis, dict):
-        display_text = "DEEPENCLIENT 에이전트 분석 (Phase 2 완성버전)\n\n"
-
-        # 1. 핵심 비즈니스 목표
-        if analysis.get("core_business_goal"):
-            display_text += f"🎯 핵심 비즈니스 목표:\n{analysis['core_business_goal']}\n\n"
-
-        # 2. 비즈니스 Pain Points
-        pain_points = analysis.get("business_pain_points", [])
-        if pain_points:
-            display_text += "💔 식별된 비즈니스 Pain Points:\n"
-            for i, point in enumerate(pain_points, 1):
-                urgency_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(point.get("urgency_level", "medium"), "🟡")
-                display_text += f"   {i}. {point.get('pain_point', '')}\n"
-                if point.get("impact"):
-                    display_text += f"      영향: {point['impact']}\n"
-                display_text += f"      긴급도: {urgency_emoji} {point.get('urgency_level', 'medium')}\n"
-            display_text += "\n"
-
-        # 3. 기술적 분석
-        tech_analysis = analysis.get("technical_analysis", {})
-        if tech_analysis:
-            display_text += "🔧 기술적 분석:\n"
-            if tech_analysis.get("current_system_hypothesis"):
-                display_text += f"   현재 시스템: {tech_analysis['current_system_hypothesis']}\n\n"
-
-            # 기술적 도전과제
-            tech_challenges = tech_analysis.get("technical_challenges", [])
-            if tech_challenges:
-                display_text += "   기술적 도전과제:\n"
-                for challenge in tech_challenges:
-                    complexity_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(challenge.get("complexity_level", "medium"), "🟡")
-                    display_text += f"   • {challenge.get('challenge', '')}\n"
-                    if challenge.get("related_pain_point"):
-                        display_text += f"     관련 Pain Point: {challenge['related_pain_point']}\n"
-                    display_text += f"     복잡도: {complexity_emoji} {challenge.get('complexity_level', 'medium')}\n"
-                display_text += "\n"
-
-            # 세일즈를 위한 기술 해설
-            tech_explanations = tech_analysis.get("technical_explanations_for_sales", [])
-            if tech_explanations:
-                display_text += "📚 세일즈를 위한 기술 해설:\n"
-                for explanation in tech_explanations:
-                    display_text += f"   [{explanation.get('technical_concept', '')}]\n"
-                    if explanation.get("simple_explanation"):
-                        display_text += f"   쉬운 설명: {explanation['simple_explanation']}\n"
-                    if explanation.get("business_context"):
-                        display_text += f"   비즈니스 맥락: {explanation['business_context']}\n"
-                    if explanation.get("understanding_tips"):
-                        display_text += f"   이해 포인트:\n"
-                        for point in explanation['understanding_tips']:
-                            display_text += f"     - {point}\n"
-                    display_text += "\n"
-
-        # 4. 키워드 사전
-        glossary = analysis.get("keyword_glossary", [])
-        if glossary:
-            display_text += "📖 키워드 사전:\n"
-            for term in glossary:
-                display_text += f"   [{term.get('term', '')}]: {term.get('definition', '')}\n"
-                if term.get("customer_context"):
-                    display_text += f"   고객 맥락: {term['customer_context']}\n"
-                if term.get("understanding_tip"):
-                    display_text += f"   이해 팁: {term['understanding_tip']}\n"
-                display_text += "\n"
-
-        # 5. 적응형 질문
-        adaptive_questions = analysis.get("adaptive_questions", {})
-        if adaptive_questions:
-            display_text += "❓ 적응형 기술 질문:\n"
-
-            # 정보 깊이 평가
-            depth_assessment = adaptive_questions.get("information_depth_assessment", "")
-            if depth_assessment:
-                depth_emoji = {
-                    "초기": "🌱", "중간": "🌿", "심화": "🌳"
-                }
-                for level in ["초기", "중간", "심화"]:
-                    if level in depth_assessment:
-                        display_text += f"   현재 수준: {depth_emoji.get(level, '📊')} {depth_assessment}\n\n"
-                        break
-
-            # 질문 전략
-            strategy = adaptive_questions.get("question_strategy", "")
-            if strategy:
-                display_text += f"   🎯 질문 전략: {strategy}\n\n"
-
-            # 다음 질문들
-            next_questions = adaptive_questions.get("next_questions", [])
-            if next_questions:
-                display_text += "   💭 추천 질문:\n"
-                for i, q in enumerate(next_questions, 1):
-                    depth_level = q.get("depth_level", "기본")
-                    level_emoji = {
-                        "기본": "🔍", "구체적": "🔬", "심화": "🎯"
-                    }.get(depth_level, "❓")
-
-                    display_text += f"   {i}. {level_emoji} {q.get('question', '')}\n"
-
-                    if q.get("reasoning"):
-                        display_text += f"      📝 이유: {q['reasoning']}\n"
-
-                    if q.get("builds_on"):
-                        display_text += f"      🔗 기반 정보: {q['builds_on']}\n"
-
-                    if q.get("expected_outcome"):
-                        display_text += f"      🎯 기대 결과: {q['expected_outcome']}\n"
-
-                    display_text += "\n"
-
-        print(boxen(display_text, title="기술 자격 요건 브리핑 (Phase 2 완성)", padding=1, color="blue"))
-    else:
-        print("❌ Analysis failed or returned empty results")
 
 # CLI interface removed - this agent is now only used through web API
 
@@ -1377,10 +1005,12 @@ class DeepenClientAgent:
             Dict containing captured context data
         """
         try:
-            # Create specific prompt for captured context
-            # Create prompt for captured context using centralized utility
-            context_prompt = create_captured_context_prompt(meeting_summary)
+            # Extract keywords from meeting summary first (no LLM involved)
+            extracted_keywords = extract_keywords_from_summary(meeting_summary)
+            print(f"📋 Extracted {len(extracted_keywords)} keywords from summary: {', '.join(extracted_keywords)}")
 
+            # Create prompt for captured context with pre-filled keywords
+            context_prompt = create_captured_context_prompt(meeting_summary, extracted_keywords)
 
             # Call LLM for context generation
             response = llm_json.invoke([{"role": "user", "content": context_prompt}])
@@ -1449,6 +1079,12 @@ class DeepenClientAgent:
                 context_data = extract_json_from_response(response_content)
                 print("✅ Captured context generated successfully")
                 print(f"🔍 Context data keys: {list(context_data.keys()) if isinstance(context_data, dict) else 'Not a dict'}")
+
+                # Keywords are already pre-filled in the prompt, so no validation needed
+                if isinstance(context_data, dict):
+                    technical_keywords = context_data.get("technical_keywords", [])
+                    print(f"✅ Generated explanations for {len(technical_keywords)} keywords")
+
                 return {
                     "captured_context": context_data,
                     "generated_at": datetime.now().isoformat(),
