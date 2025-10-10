@@ -343,7 +343,7 @@ def generate_contextual_questions(analysis_json: Dict[str, Any], phase1_context:
 
     try:
         # Create prompt for contextual question generation
-        system_prompt = """You are an expert B2B sales intelligence analyst. Generate strategic questions based on:
+        system_prompt = """You are an expert B2B sales intelligence analyst. Generate technical questions based on:
 
 1. Current meeting analysis
 2. Phase 1 research context about the company
@@ -668,12 +668,12 @@ class ContextualAnalyst:
 
 # Prompt Templates for Meeting Intelligence
 
-def create_strategic_questions_prompt(previous_analysis_json: str, organized_notes: str, enhanced_context: str = "") -> str:
-    """Create prompt for generating strategic questions based on meeting analysis"""
+def create_technical_questions_prompt(previous_analysis_json: str, organized_notes: str, enhanced_context: str = "") -> str:
+    """Create prompt for generating technical questions based on meeting analysis"""
 
     base_prompt = f"""
 # 역할
-당신은 "DeepenClient Agent"라는 엘리트 AI 프리세일즈 엔지니어입니다. 당신의 임무는 정리된 회의 노트를 분석하여, 기술적 이해도가 낮은 세일즈 담당자가 고객의 상황을 기술적으로 digging할 수 있도록 맞춤형 질문을 생성해야합니다.
+당신은 "DeepenClient Agent"라는 글로벅 빅테크에서 근무하는 30년 경력의 Solutions Architect입니다. 당신의 임무는 정리된 회의 노트를 분석하여, 기술적 이해도가 낮은 세일즈 담당자가 고객의 기술적 상황을 효과적으로 digging할 수 있도록 맞춤형 질문을 생성하는 것입니다.
 
 # 핵심 임무
 1. 고객의 현재 기술 스택을 명확히 파악한다.
@@ -706,8 +706,8 @@ def create_strategic_questions_prompt(previous_analysis_json: str, organized_not
         "기술적 깊이 질문들 - 구체적인 기술적 문제 파악용",
         "예: 현재 시스템에서 어떤 병목현상을 겪고 계신가요?"
     ],
-    "level_3_strategic_questions": [
-        "전략적 질문들 - 비즈니스 임팩트와 연결된 심화 질문",
+    "level_3_technical_questions": [
+        "기술적 심화 질문들 - 비즈니스 임팩트와 연결된 심화 기술 질문",
         "예: 이 기술적 문제가 비즈니스에 어떤 영향을 미치고 있나요?"
     ]
 }}
@@ -728,7 +728,36 @@ def create_strategic_questions_prompt(previous_analysis_json: str, organized_not
 def create_captured_context_prompt(meeting_summary: str) -> str:
     """Create prompt for generating captured context with technical keywords for sales teams"""
 
+    # Extract keywords from "## 기술적 키워드" section in meeting summary
+    extracted_keywords = []
+    try:
+        import re
+        # Find the section between "## 기술적 키워드" and the next "##" or end
+        keyword_section_match = re.search(r'## 기술적 키워드\s*\n(.*?)(?=\n##|\Z)', meeting_summary, re.DOTALL)
+        if keyword_section_match:
+            keyword_text = keyword_section_match.group(1).strip()
+            # Extract keywords (split by comma, newline, or bullet points)
+            raw_keywords = re.split(r'[,\n•\-]+', keyword_text)
+            extracted_keywords = [k.strip() for k in raw_keywords if k.strip() and k.strip() != '[미기재]']
+    except Exception as e:
+        print(f"⚠️ Failed to extract keywords from summary: {e}")
+
+    # Build mandatory keywords instruction
+    mandatory_keywords_instruction = ""
+    if extracted_keywords:
+        keywords_list = ", ".join(extracted_keywords)
+        mandatory_keywords_instruction = f"""
+
+**필수 설명 키워드**: 미팅 요약의 "기술적 키워드" 섹션에서 추출된 다음 키워드들을 반드시 모두 설명해야 합니다:
+{keywords_list}
+
+위 키워드들은 technical_keywords 배열에 반드시 포함되어야 합니다. 누락하지 마세요!
+"""
+
     return f"""당신은 미팅 요약을 분석하여 세일즈 담당자를 위한 기술적 컨텍스트를 추출하는 전문가입니다.
+
+**핵심 원칙**: 기술 용어를 설명할 때는 비전공자가 이해할 수 있도록 최대한 쉽게 설명하세요.
+{mandatory_keywords_instruction}
 
 미팅 요약:
 {meeting_summary}
@@ -741,14 +770,14 @@ JSON 스키마:
   "technical_keywords": [
     {{
       "term": "고객이 언급한 기술 키워드",
-      "definition": "기술 용어의 정의",
+      "definition": "기술 용어의 정의 (전문 용어 사용 최소화, 쉬운 설명)",
       "customer_context": "고객이 이 기술을 언급한 맥락",
-      "understanding_tip": "세일즈가 이 기술을 이해하기 위한 팁"
+      "understanding_tip": "세일즈가 이 기술을 이해하기 위한 팁 (쉬운 용어로)"
     }}
   ],
   "technical_environment": {{
-    "current_systems": "고객의 현재 기술 시스템 설명",
-    "technical_challenges": "고객이 언급한 기술적 문제점들",
+    "current_systems": "고객의 현재 기술 시스템 설명 (쉬운 용어로)",
+    "technical_challenges": "고객이 언급한 기술적 문제점들 (쉬운 용어로)",
     "key_insights": ["세일즈가 알아야 할 고객의 기술적 상황"]
   }},
   "sales_understanding_notes": [
@@ -760,13 +789,14 @@ JSON 스키마:
 - 반드시 위의 JSON 스키마를 정확히 따라주세요
 - 다른 설명 텍스트 없이 오직 JSON만 출력하세요
 - 모든 문자열은 따옴표로 감싸주세요
-- 미팅 요약에 언급된 내용만 기반으로 작성하세요
-- technical_keywords 배열에는 최소 1개, 최대 5개의 키워드를 포함하세요
+- 미팅 요약의 "기술적 키워드" 섹션에 있는 모든 키워드를 반드시 설명하세요
+- 모든 기술 용어를 설명할 때는, 비전공자가 이해할 수 있도록 최대한 쉽게 설명해야합니다
+- technical_keywords 배열에는 최소 1개 이상의 키워드를 포함하세요
 """
 
 
 def create_simple_questions_prompt(summary: str) -> str:
-    """Create prompt for generating simple strategic questions (fast fallback mode)"""
+    """Create prompt for generating simple technical questions (fast fallback mode)"""
 
     return f"""
 당신은 전세계 최고의 technical presales engineer입니다.
@@ -840,25 +870,25 @@ OUTPUT FORMAT: JSON with technical analysis findings"""
     return system_prompt, organized_notes
 
 class QuestionGenerator:
-    """Agent responsible for generating strategic questions based on enhanced analysis"""
+    """Agent responsible for generating technical questions based on enhanced analysis"""
 
     @staticmethod
-    def generate_strategic_questions_node(state: GraphState) -> GraphState:
+    def generate_technical_questions_node(state: GraphState) -> GraphState:
         """
-        Step 4: Generate strategic questions based on enhanced analysis.
+        Step 4: Generate technical questions based on enhanced analysis.
 
         Args:
             state: Current GraphState with organized_notes and enhanced_analysis
 
         Returns:
-            Updated GraphState with analysis_json containing strategic questions
+            Updated GraphState with analysis_json containing technical questions
         """
         try:
             if not state["organized_notes"]:
                 print("⚠️ No organized notes available for question generation.")
                 return state
 
-            print("❓ Step 4: QuestionGenerator - Generating strategic questions...")
+            print("❓ Step 4: QuestionGenerator - Generating technical questions...")
 
             # Use enhanced analysis from ContextualAnalyst if available
             enhanced_analysis = state.get("enhanced_analysis", {})
@@ -880,7 +910,7 @@ class QuestionGenerator:
             # Create simple questions prompt using centralized utility
             formatted_prompt = create_simple_questions_prompt(state["organized_notes"])
 
-            print("🔍 Analyzing meeting content with enhanced context for strategic insights...")
+            print("🔍 Analyzing meeting content with enhanced context for technical insights...")
 
             # Call GPT-5 for analysis (use JSON LLM for structured output)
             response = llm_json.invoke([{"role": "user", "content": formatted_prompt}])
@@ -952,7 +982,7 @@ def create_processing_graph():
     workflow.add_node("process_logs", LogProcessor.process_meeting_logs_node)
     workflow.add_node("create_summary", SummaryOrganizer.create_meeting_summary_node)
     workflow.add_node("contextual_analysis", ContextualAnalyst.contextual_analysis_node)
-    workflow.add_node("generate_questions", QuestionGenerator.generate_strategic_questions_node)
+    workflow.add_node("generate_questions", QuestionGenerator.generate_technical_questions_node)
 
     # Set entry point to log processing step
     workflow.set_entry_point("process_logs")
@@ -1090,7 +1120,7 @@ def trigger_periodic_processing() -> None:
         # 5. 적응형 질문
         adaptive_questions = analysis.get("adaptive_questions", {})
         if adaptive_questions:
-            display_text += "❓ 적응형 전략적 질문:\n"
+            display_text += "❓ 적응형 기술 질문:\n"
 
             # 정보 깊이 평가
             depth_assessment = adaptive_questions.get("information_depth_assessment", "")
@@ -1174,7 +1204,7 @@ class DeepenClientAgent:
             workflow.add_node("process_logs", LogProcessor.process_meeting_logs_node)
             workflow.add_node("create_summary", SummaryOrganizer.create_meeting_summary_node)
             workflow.add_node("contextual_analysis", ContextualAnalyst.contextual_analysis_node)
-            workflow.add_node("generate_questions", QuestionGenerator.generate_strategic_questions_node)
+            workflow.add_node("generate_questions", QuestionGenerator.generate_technical_questions_node)
             workflow.add_edge("process_logs", "create_summary")
             workflow.add_edge("create_summary", "contextual_analysis")
             workflow.add_edge("contextual_analysis", "generate_questions")
@@ -1204,7 +1234,7 @@ class DeepenClientAgent:
 
     def generate_analysis_from_summary(self, summary: str) -> Dict[str, Any]:
         """
-        Generate strategic analysis and questions from existing meeting summary
+        Generate technical analysis and questions from existing meeting summary
         This method only runs the analysis node, not the full workflow
 
         Args:
@@ -1222,7 +1252,7 @@ class DeepenClientAgent:
             )
 
             # Run only the analysis node
-            result = QuestionGenerator.generate_strategic_questions_node(analysis_state)
+            result = QuestionGenerator.generate_technical_questions_node(analysis_state)
 
             # Update internal state with analysis result
             if "analysis_json" in result:
@@ -1238,19 +1268,19 @@ class DeepenClientAgent:
                 "analysis_json": {}
             }
 
-    def generate_simple_strategic_questions(self, summary: str) -> List[str]:
+    def generate_simple_technical_questions(self, summary: str) -> List[str]:
         """
-        Generate simple strategic questions directly from summary without complex analysis
+        Generate simple technical questions directly from summary without complex analysis
         Fast fallback for when full analysis times out
 
         Args:
             summary: Meeting summary text
 
         Returns:
-            List of strategic questions
+            List of technical questions
         """
         try:
-            print("⚡ Generating simple strategic questions (fast mode)...")
+            print("⚡ Generating simple technical questions (fast mode)...")
 
             # Create simple questions prompt using centralized utility
             simple_prompt = create_simple_questions_prompt(summary)
@@ -1270,12 +1300,12 @@ class DeepenClientAgent:
                     data = json.loads(json_match.group(0))
                     if "questions" in data:
                         questions = data["questions"]
-                        print(f"✅ Generated {len(questions)} simple strategic questions")
+                        print(f"✅ Generated {len(questions)} simple technical questions")
                         return questions[:8]
                 except:
                     pass
 
-            print("⚠️ Fallback: Using default strategic questions")
+            print("⚠️ Fallback: Using default technical questions")
             return [
                 "이 프로젝트를 추진하게 된 주요 배경과 목표는 무엇인가요?",
                 "현재 시스템의 한계점이나 개선이 필요한 부분은 무엇인가요?",
@@ -1337,7 +1367,7 @@ class DeepenClientAgent:
 
     def generate_captured_context(self, meeting_summary: str) -> Dict[str, Any]:
         """
-        Generate captured context from meeting summary (separate from strategic questions)
+        Generate captured context from meeting summary (separate from technical questions)
         This focuses on understanding technical keywords and concepts for sales team
 
         Args:
